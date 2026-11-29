@@ -135,11 +135,14 @@ function testHookRunsOnlyTheCliThatInstalledIt() {
   if (fs.existsSync(log)) {
     const run = JSON.parse(fs.readFileSync(log, 'utf-8').trim());
     assert(run.args.join(' ') === 'update . --quiet', 'dispatch: with the update arguments');
-    // Git hands the hook the repository's real path; the temporary
-    // directory is often reached through an alias (/var on macOS, a short
-    // name on Windows), so the two are compared as the directories they
-    // name.
-    assert(fs.existsSync(run.cwd) && fs.realpathSync(run.cwd) === fs.realpathSync(repo), 'dispatch: from the repository root');
+    // Git hands the hook the repository's real path, and the temporary
+    // directory is usually reached through another spelling of it: /var on
+    // macOS is a link, and the Windows runner's temp directory has a short
+    // name. Only the native realpath undoes both.
+    assert(
+      fs.existsSync(run.cwd) && fs.realpathSync.native(run.cwd) === fs.realpathSync.native(repo),
+      'dispatch: from the repository root',
+    );
   }
 }
 
