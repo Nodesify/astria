@@ -13,6 +13,18 @@ this file is the per-version summary.
   container, the binary's dependencies are checked for glibc before it is
   packed, and the release's install check loads it on musl like on every
   other platform instead of skipping that step.
+- Fixed: the Linux packages for glibc systems (`linux-x64-gnu`,
+  `linux-arm64-gnu`) failed to load on Ubuntu 22.04, Debian 12 and RHEL 9
+  with `undefined symbol: _M_replace_cold`, and had since 1.1.1. They
+  carried an ONNX Runtime built with GCC 13. They now carry Microsoft's
+  official build — fetched by a script that pins its SHA-256 — and load it
+  from beside the module. The release installs and loads them on Debian 12,
+  resolves the module against that system symbol by symbol, and checks that
+  it asks for nothing newer than glibc 2.34 and the `libstdc++` of Ubuntu
+  22.04.
+- Release: the rehearsal packs the runtime files the release packs. It used
+  to leave out `DirectML.dll`, so it never rehearsed the Windows package as
+  published.
 - Security: `ffmpeg` and `whisper-cli` run under a deadline, as `yt-dlp`
   already did. A media file that stalls a decoder could hold a build open
   for good. The demux gets ten minutes; transcription gets half an hour plus

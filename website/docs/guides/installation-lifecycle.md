@@ -19,7 +19,7 @@ astria doctor
 
 `--backend none` builds without paid enrichment. Embeddings are a separate opt-in model download. `doctor` checks native loading and embedding capability without downloading a model or calling an API. It also reports graph compatibility, managed file integrity, MCP registrations, permissions, git hooks and the executable found on your current PATH. `doctor --json` emits a report and exits with status 1 when a check fails. An editor can have a different PATH or sandbox; check its MCP logs after restarting it.
 
-Prebuilt targets are Windows x64/ARM64, macOS Intel/Apple Silicon, Linux glibc x64/ARM64 and Linux musl x64. Intel macOS, Windows ARM64 and Linux musl builds omit local embeddings. Other targets, including Linux musl ARM64, are unsupported. Missing optional packages and installed binaries that cannot load have separate diagnostics.
+Prebuilt targets are Windows x64/ARM64, macOS Intel/Apple Silicon, Linux glibc x64/ARM64 and Linux musl x64. The glibc Linux packages need glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9 and later) and carry their own ONNX Runtime; the release installs and loads them on Debian 12. Intel macOS, Windows ARM64 and Linux musl builds omit local embeddings. Other targets, including Linux musl ARM64, are unsupported. Missing optional packages and installed binaries that cannot load have separate diagnostics.
 
 ## Choose the installation scope
 
