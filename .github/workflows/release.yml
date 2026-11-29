@@ -110,10 +110,17 @@ jobs:
             target: x86_64-unknown-linux-gnu
             platform: linux-x64-gnu
             lib: libastria_napi.so
-            # ONNX Runtime's prebuilt static C++ references GLIBCXX_3.4.32
-            # (_M_replace_cold, GCC 13): the gnu artifact loads on 24.04-class
-            # libstdc++ and fails to dlopen on 22.04. Same binary shipped in
-            # 1.1.1; verification runs where the artifact can actually load.
+            # ONNX Runtime: Microsoft's official build, linked dynamically
+            # and shipped beside the module (scripts/fetch-onnxruntime.mjs).
+            # The `ort` crate's own prebuilt runtime needs GCC 13's libstdc++
+            # (_M_replace_cold), so a module carrying it failed to load on
+            # Debian 12 and Ubuntu 22.04 — every glibc Linux package from
+            # 1.1.1 to 1.7.0, which is also why these legs used to be
+            # verified on 24.04 alone. The runpath lets the module find the
+            # library in its own package.
+            ort: official
+            ort-arch: x64
+            rustflags: -C link-arg=-Wl,-rpath,$ORIGIN
           - os: ubuntu-22.04
             target: aarch64-unknown-linux-gnu
             platform: linux-arm64-gnu
@@ -122,6 +129,12 @@ jobs:
             # link -lstdc++, which the plain C cross-compiler lacks
             setup: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
             linker: aarch64-linux-gnu-gcc
+            # Same ONNX Runtime as linux-x64-gnu; objdump and nm come from
+            # the cross binutils, which can read the target's ELF.
+            ort: official
+            ort-arch: arm64
+            binutils: aarch64-linux-gnu-
+            rustflags: -C link-arg=-Wl,-rpath,$ORIGIN
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             platform: win32-x64-msvc
@@ -163,7 +176,8 @@ jobs:
             # validated end to end — graph_stats discloses the capability.
             cargo-flags: --no-default-features
     env:
-      # Empty for every leg except musl (see its matrix entry).
+      # musl: -crt-static (see its matrix entry). The glibc Linux legs: the
+      # runpath that finds the shipped ONNX Runtime. Empty for the rest.
       RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -199,11 +213,64 @@ jobs:
         # `ort-sys/<hash>` from 1.100 on.
         shell: bash
         run: rm -rf target/${{ matrix.target }}/release/build/ort-sys-* target/${{ matrix.target }}/release/build/ort-sys
+      - name: Fetch the official ONNX Runtime
+        if: matrix.ort == 'official'
+        # Pinned by SHA-256 in the script. It is shipped under its soname,
+        # the name the module asks for and the loader looks for.
+        run: |
+          node scripts/fetch-onnxruntime.mjs ${{ matrix.ort-arch }} ort
+          soname=$(readelf -d ort/libonnxruntime.so.1 | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
+          if [ "$soname" != libonnxruntime.so.1 ]; then
+            echo "::error::the runtime's soname is '$soname', not the libonnxruntime.so.1 it is shipped as"
+            exit 1
+          fi
       - name: Build native binary
-        if: matrix.build-in == ''
+        if: matrix.build-in == '' && matrix.ort != 'official'
         env:
           NAPI_RS_CLI_VERSION: '3.10.8'
         run: cargo build --release --locked --target ${{ matrix.target }} -p astria-napi ${{ matrix.cargo-flags }}
+      - name: Build native binary (against the official ONNX Runtime)
+        if: matrix.ort == 'official'
+        # `ort-sys` honours these two variables ahead of its own download:
+        # link the runtime in that directory, dynamically.
+        env:
+          NAPI_RS_CLI_VERSION: '3.10.8'
+          ORT_LIB_LOCATION: ${{ github.workspace }}/ort
+          ORT_PREFER_DYNAMIC_LINK: '1'
+        run: cargo build --release --locked --target ${{ matrix.target }} -p astria-napi ${{ matrix.cargo-flags }}
+      - name: The glibc module must load on Debian 12 and RHEL 9
+        if: matrix.ort == 'official'
+        # The promise the glibc Linux packages make, checked on every
+        # release: glibc 2.34 (RHEL 9) and GLIBCXX_3.4.30 (Ubuntu 22.04,
+        # Debian 12) are the newest they ask for. The module is compiled on
+        # this host, so a newer toolchain could raise the first without
+        # anyone noticing on Debian 12; this is where it fails. The
+        # packed-install job then resolves and loads the module on Debian 12.
+        run: |
+          lib=target/${{ matrix.target }}/release/${{ matrix.lib }}
+          if ! readelf -d "$lib" | grep -q 'NEEDED.*\[libonnxruntime.so.1\]'; then
+            echo "::error::the module does not load ONNX Runtime as a library beside it"
+            exit 1
+          fi
+          if ! readelf -d "$lib" | grep -q 'RUNPATH.*\[\$ORIGIN\]'; then
+            echo "::error::the module has no \$ORIGIN runpath, and would not find the runtime beside it"
+            exit 1
+          fi
+          ceiling() {
+            highest=$(${{ matrix.binutils }}objdump -T "$lib" | grep -o "$1[0-9.]*" | sort -uV | tail -1)
+            [ -z "$highest" ] && return 0
+            if [ "$(printf '%s\n' "$highest" "$1$2" | sort -V | tail -1)" != "$1$2" ]; then
+              echo "::error::the module needs $highest; the glibc Linux packages promise no more than $1$2 (RHEL 9, Ubuntu 22.04, Debian 12)"
+              exit 1
+            fi
+            echo "needs at most $highest"
+          }
+          ceiling GLIBC_ 2.34
+          ceiling GLIBCXX_ 3.4.30
+          if ${{ matrix.binutils }}nm -D --undefined-only "$lib" | grep -q _M_replace_cold; then
+            echo "::error::the module still references _M_replace_cold, a symbol of GCC 13's libstdc++"
+            exit 1
+          fi
       - name: Build native binary (inside Alpine)
         if: matrix.build-in != ''
         # The image tracks the latest stable Rust, as the toolchain action
@@ -211,7 +278,9 @@ jobs:
         # from this host's cache can look fresh to cargo and carry a
         # host-built, glibc-linked library through. The linkage check below
         # makes that a failure instead of something read off a log. The
-        # build runs as root, so its files are handed to the runner's user.
+        # build runs as root, so everything it creates under target/ is
+        # handed to the runner's user: the build directory, and target/
+        # itself when cargo had to make it — the step below writes into it.
         env:
           IMAGE: ${{ matrix.build-in }}
           RUSTFLAGS: ${{ matrix.rustflags }}
@@ -228,14 +297,19 @@ jobs:
                 echo "::error::$so is linked against glibc and cannot load on a musl system"
                 exit 1
               fi
-              chown -R "$(stat -c %u:%g .)" "$CARGO_TARGET_DIR"
+              chown -R "$(stat -c %u:%g .)" target
             '
           mkdir -p target/${{ matrix.target }}/release
           mv "$CARGO_TARGET_DIR/${{ matrix.target }}/release/${{ matrix.lib }}" target/${{ matrix.target }}/release/${{ matrix.lib }}
       - name: Copy artifact (Linux/macOS)
         if: runner.os != 'Windows'
         # dist/ is untracked (build output) — create it before the copy
-        run: mkdir -p packages/astria-cli/dist && cp target/${{ matrix.target }}/release/${{ matrix.lib }} packages/astria-cli/dist/astria.node
+        run: |
+          mkdir -p packages/astria-cli/dist && cp target/${{ matrix.target }}/release/${{ matrix.lib }} packages/astria-cli/dist/astria.node
+          # The glibc Linux module loads ONNX Runtime from beside it: the
+          # soname, and the notices. The unversioned copy in ort/ is for
+          # the link step and does not ship.
+          if [ "${{ matrix.ort }}" = official ]; then cp ort/libonnxruntime.so.1 ort/ONNX-RUNTIME-* packages/astria-cli/dist/; fi
       - name: Copy artifact (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -246,9 +320,14 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: astria-${{ matrix.platform }}
+          # The module and its runtime sidecars: the DirectML runtime of the
+          # Windows build, the ONNX Runtime library and notices of the glibc
+          # Linux ones.
           path: |
             packages/astria-cli/dist/astria.node
             packages/astria-cli/dist/*.dll
+            packages/astria-cli/dist/libonnxruntime.so*
+            packages/astria-cli/dist/ONNX-RUNTIME-*
 
   packed-install:
     needs: build
@@ -258,12 +337,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # ubuntu-24.04, not 22.04: the artifact's ONNX Runtime prebuilt C++
-          # needs GLIBCXX_3.4.32 (GCC 13), so it dlopens on 24.04-class
-          # libstdc++ and fails on 22.04. Same baseline as the shipped 1.1.1
-          # binary; see the build matrix comment on linux-x64-gnu.
-          - { os: ubuntu-24.04, platform: linux-x64-gnu }
-          - { os: ubuntu-24.04-arm, platform: linux-arm64-gnu }
+          # The glibc Linux packages are installed and loaded on Debian 12,
+          # the oldest system they are held to (glibc 2.36, GLIBCXX_3.4.30).
+          # Until 1.7.1 they carried an ONNX Runtime needing GCC 13's
+          # libstdc++, and so were verified only on 24.04, which happens to
+          # have it.
+          - { os: ubuntu-24.04, platform: linux-x64-gnu, debian: true }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64-gnu, debian: true }
           - { os: windows-latest, platform: win32-x64-msvc }
           - { os: windows-11-arm, platform: win32-arm64-msvc }
           - { os: macos-latest, platform: darwin-arm64 }
@@ -288,8 +368,17 @@ jobs:
           npx napi create-npm-dirs
           node ../../scripts/include-native-runtime.mjs
       - name: Verify packed installation on target OS
-        if: matrix.alpine != true
+        if: matrix.alpine != true && matrix.debian != true
         run: node scripts/check-packed-install.mjs ${{ matrix.platform }}
+      - name: Verify packed installation on Debian 12
+        if: matrix.debian == true
+        # The full check inside node:22-bookworm. As well as loading the
+        # module and using it, the check resolves it symbol by symbol
+        # against this system and the runtime installed beside it: the
+        # loader defers most binding until first call, so a load alone
+        # proves little about the next system. git is installed because
+        # the doctor report asks for it.
+        run: docker run --rm -v "$PWD:/work" -w /work node:22-bookworm sh -c 'apt-get update >/dev/null && apt-get install -y git >/dev/null && node scripts/check-packed-install.mjs ${{ matrix.platform }}'
       - name: Verify packed installation on musl
         if: matrix.alpine == true
         # The full check, native load included: it runs the artifact in the
@@ -330,7 +419,10 @@ jobs:
             platform=$(basename "$dir" | sed 's/astria-//')
             mkdir -p "packages/astria-cli/npm/$platform"
             cp "$dir"*.node "packages/astria-cli/npm/$platform/astria.$platform.node"
-            for runtime in "$dir"*.dll; do
+            # Runtime sidecars: the DirectML runtime of the Windows build,
+            # the ONNX Runtime library and notices of the glibc Linux ones.
+            # A pattern that matches nothing is skipped.
+            for runtime in "$dir"*.dll "$dir"libonnxruntime.so* "$dir"ONNX-RUNTIME-*; do
               [ ! -f "$runtime" ] || cp "$runtime" "packages/astria-cli/npm/$platform/"
             done
           done
@@ -537,6 +629,11 @@ jobs:
             platform=$(basename "$dir" | sed 's/astria-//')
             mkdir -p "packages/astria-cli/npm/$platform"
             cp "$dir"*.node "packages/astria-cli/npm/$platform/astria.$platform.node"
+            # The same sidecars the publish job packs, so that the rehearsal
+            # packs what a release would.
+            for runtime in "$dir"*.dll "$dir"libonnxruntime.so* "$dir"ONNX-RUNTIME-*; do
+              [ ! -f "$runtime" ] || cp "$runtime" "packages/astria-cli/npm/$platform/"
+            done
           done
       - name: Install dependencies
         run: cd packages/astria-cli && npm ci

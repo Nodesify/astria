@@ -28,6 +28,8 @@ npm install -g @nodesify/astria
 
 Node.js >= 22 is required. Prebuilt native binaries ship with the package; installation needs no Rust toolchain. macOS/Linux can also use `brew install nodesify/tap/astria` ([tap](https://github.com/Nodesify/homebrew-tap)).
 
+On Linux, the glibc packages (`linux-x64-gnu`, `linux-arm64-gnu`) load on systems with glibc 2.34 or newer — Ubuntu 22.04, Debian 12, RHEL 9 and later — and bring their own ONNX Runtime, so nothing else needs installing. Alpine and other musl systems use `linux-x64-musl`.
+
 Intel Mac (`darwin-x64`), musl Linux and `windows-arm64` builds omit local embeddings because ONNX Runtime has no prebuilt runtime there. Structural analysis works; `run --embed` reports that embeddings are unsupported. Check `astria stats --json` for `embeddingsSupported`.
 
 ## Use the graph
