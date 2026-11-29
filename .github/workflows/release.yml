@@ -492,6 +492,38 @@ jobs:
           done
         env:
           NPM_CONFIG_ACCESS: public
+      - name: Wait for npm to serve the platform packages
+        # npm acknowledges a publish before it can serve what was published.
+        # For v1.7.1 the largest tarball, the Windows x64 one, answered 404
+        # for a quarter of an hour after npm reported it published, while
+        # the small main package was visible within a minute of its own. In
+        # that window `npm install @nodesify/astria` on Windows x64 skipped
+        # the optional dependency and installed a CLI that cannot load its
+        # native module. The platform packages are published first so that
+        # the main package never appears without them; this holds the main
+        # package back until that is true for the reader too: every platform
+        # tarball is fetched, not just listed.
+        run: |
+          for dir in packages/astria-cli/npm/*/; do
+            name=$(node -p "require('./$dir/package.json').name")
+            version=$(node -p "require('./$dir/package.json').version")
+            url=$(npm view "$name@$version" dist.tarball 2>/dev/null | tail -1)
+            served=false
+            for i in $(seq 1 80); do
+              if [ -n "$url" ] && curl -fsS -o /dev/null -r 0-0 "$url" 2>/dev/null; then
+                served=true
+                break
+              fi
+              echo "$name@$version: npm does not serve its tarball yet (attempt $i/80) — waiting 15s"
+              sleep 15
+              url=$(npm view "$name@$version" dist.tarball 2>/dev/null | tail -1)
+            done
+            if [ "$served" != true ]; then
+              echo "::error::npm still does not serve the tarball of $name@$version (${url:-no tarball listed}); the main package is not published"
+              exit 1
+            fi
+            echo "npm is serving the tarball of $name@$version"
+          done
       - name: Publish main package
         # After the platform packages (they are its optional deps) and before
         # the GitHub Release, so a failed publish never leaves a Release

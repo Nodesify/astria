@@ -4,7 +4,7 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [1.7.1] — 2026-11-28
+## [1.7.1] — 2026-11-29
 
 - Fixed: `@nodesify/astria-linux-x64-musl` failed to load on Alpine Linux and
   other musl systems, since 1.6.0. The release built it on an Ubuntu host,
