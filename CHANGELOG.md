@@ -4,6 +4,24 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- Fixed: the container image did not build, and had not since the Dockerfile
+  was added in 1.0.12. `docker build -t astria .` failed at the final link
+  with `cannot find -lstdc++`: the builder stage is the slim Rust image, which
+  has no C++ toolchain, and the ONNX Runtime the native module was linked
+  against needs one. Had it linked, the module would not have loaded in the
+  runtime stage, for the reason the Linux packages did not load on Debian 12
+  before 1.7.1. The image now links against Microsoft's ONNX Runtime and ships
+  it beside the module, as those packages do, and both documented builds — with
+  embeddings, and with `--build-arg NAPI_FEATURES=--no-default-features` —
+  build and build a graph.
+- CI: the image is built on every change that is not documentation only, and a
+  graph is built and queried in it. The build itself runs `astria doctor` in
+  the runtime stage and fails if the native module does not load there.
+  `astria --version` would not have shown it: the CLI answers that without
+  the module.
+
 ## [1.7.1] — 2026-11-29
 
 - Fixed: `@nodesify/astria-linux-x64-musl` failed to load on Alpine Linux and

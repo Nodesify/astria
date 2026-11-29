@@ -1,0 +1,56 @@
+# The container image is a documented way to run astria, and nothing built
+# it. The image has not built since the Dockerfile was added: its native
+# module is linked against an ONNX Runtime that needs a C++ toolchain, which
+# the slim builder stage does not have. No workflow noticed. Built and used
+# on every change that is not documentation only.
+name: Container image
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "website/**"
+      - "docs/**"
+      - "**/*.md"
+      - "LICENSE"
+  pull_request:
+    branches: [main, develop]
+    paths-ignore:
+      - "website/**"
+      - "docs/**"
+      - "**/*.md"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build -t astria .
+      - name: It runs, and loads its native module
+        # The image's entrypoint is astria, so a shell needs --entrypoint.
+        # `--version` alone proves nothing: the CLI answers it without the
+        # native module. Building a graph and querying one both need it.
+        run: |
+          EXPECT="$(node -p "require('./packages/astria-cli/package.json').version")"
+          export EXPECT
+          docker run --rm --env EXPECT --entrypoint sh astria -ec '
+            echo "astria $(astria --version)"
+            test "$(astria --version)" = "$EXPECT"
+            mkdir /fixture
+            echo "export function greet(name) { return name; }" > /fixture/example.ts
+            astria run /fixture --backend none
+            test -f /fixture/.astria/db.sqlite
+            astria map --graph /fixture | grep -q greet
+            echo "built a graph in the container, and queried it"
+          '

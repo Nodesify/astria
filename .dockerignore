@@ -8,6 +8,7 @@
 
 # Local build state
 target
+ort
 node_modules
 **/node_modules
 packages/astria-cli/dist
