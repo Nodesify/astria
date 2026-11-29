@@ -24,6 +24,16 @@ cp target/release/libastria_napi.so packages/astria-cli/dist/astria.node
 # Windows PowerShell: New-Item -ItemType Directory -Force packages/astria-cli/dist
 # Windows PowerShell: Copy-Item target/release/astria_napi.dll packages/astria-cli/dist/astria.node
 
+# Linux with glibc only: a plain build links an ONNX Runtime that needs the
+# libstdc++ of GCC 13, so it does not load on Ubuntu 22.04, Debian 12 or RHEL 9.
+# To build one that does, as the release does, fetch Microsoft's runtime
+# (SHA-256 checked) and build against it, then keep it beside the module.
+node scripts/fetch-onnxruntime.mjs x64 ort    # arm64 on aarch64
+ORT_LIB_LOCATION="$PWD/ort" ORT_PREFER_DYNAMIC_LINK=1 \
+  RUSTFLAGS='-C link-arg=-Wl,-rpath,$ORIGIN' cargo build --release
+cp target/release/libastria_napi.so packages/astria-cli/dist/astria.node
+cp ort/libonnxruntime.so.1 packages/astria-cli/dist/
+
 # Build the Node.js CLI and run its tests
 cd packages/astria-cli
 npm ci

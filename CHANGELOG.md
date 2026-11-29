@@ -161,6 +161,9 @@ this file is the per-version summary.
 
 ## [1.5.0] — 2026-11-03
 
+_Never published: there is no `v1.5.0` tag and no 1.5.0 on npm. These changes
+first shipped in 1.6.0._
+
 - Explain query-node retrieval evidence in rendered and structured CLI/MCP answers.
 - Prefer located code declarations over file hubs at equal relevance and traversal distance.
 - Add actionable structural and compiler-index refresh recommendations to status output.
@@ -768,7 +771,7 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [0.5.0]: https://github.com/Nodesify/astria/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Nodesify/astria/compare/v0.3.0...v0.4.0
 
-[1.5.0]: https://github.com/Nodesify/astria/compare/v1.4.0...v1.5.0
+[1.5.0]: https://github.com/Nodesify/astria/compare/v1.4.0...v1.6.0
 
 [1.7.0]: https://github.com/Nodesify/astria/compare/v1.6.0...v1.7.0
 

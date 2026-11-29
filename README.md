@@ -82,6 +82,16 @@ See [Contributing](CONTRIBUTING.md#development-setup) for macOS and Windows nati
 
 Requires Rust 1.89+ (declared as `rust-version` in the workspace) and Node.js >= 22.
 
+On Linux with glibc, a plain build links an ONNX Runtime that needs the `libstdc++` of GCC 13 or newer, which Ubuntu 24.04 and Debian 13 ship and older releases do not. To build a module that loads on Ubuntu 22.04, Debian 12 and RHEL 9 as well, as the published packages do, build against Microsoft's ONNX Runtime and keep it beside the module:
+
+```bash
+node scripts/fetch-onnxruntime.mjs x64 ort    # arm64 on aarch64; SHA-256 checked
+ORT_LIB_LOCATION="$PWD/ort" ORT_PREFER_DYNAMIC_LINK=1 \
+  RUSTFLAGS='-C link-arg=-Wl,-rpath,$ORIGIN' cargo build --release
+cp target/release/libastria_napi.so packages/astria-cli/dist/astria.node
+cp ort/libonnxruntime.so.1 packages/astria-cli/dist/
+```
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
