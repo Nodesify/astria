@@ -21,7 +21,7 @@ ARG NODE_MAJOR=22
 FROM rust:${RUST_VERSION}-slim-bookworm AS builder
 ARG NODE_MAJOR
 # Node toolchain for the napi artifact copy and the CLI build; ca-certificates
-# for the NodeSource repo and any ort-sys runtime download.
+# for the NodeSource repo and for the ONNX Runtime wheel the build fetches.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
  && curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
@@ -41,10 +41,33 @@ COPY scripts scripts
 # dist/astria.node). Embeddings (fastembed/ONNX) are on by default; build
 # with `--build-arg NAPI_FEATURES=--no-default-features` for a smaller image
 # that answers everything except `--embed`/semantic recall.
+#
+# With embeddings on, the module is linked against Microsoft's ONNX Runtime,
+# which then ships beside it, as in the published Linux packages. The `ort`
+# crate's own prebuilt runtime cannot be used here: linked statically, it
+# needs a C++ toolchain to link and the libstdc++ of GCC 13 to load, and the
+# Debian 12 stages of this image have neither. The fetch script checks the
+# wheel's SHA-256.
 ARG NAPI_FEATURES=""
-RUN cargo build --release --locked -p astria-napi ${NAPI_FEATURES} \
+ARG TARGETARCH
+RUN set -eu \
  && mkdir -p packages/astria-cli/dist \
- && cp target/release/libastria_napi.so packages/astria-cli/dist/astria.node
+ && if [ -z "${NAPI_FEATURES}" ]; then \
+      case "${TARGETARCH}" in \
+        amd64) arch=x64 ;; \
+        arm64) arch=arm64 ;; \
+        *) echo "the ONNX Runtime is fetched for linux x64 and arm64, not ${TARGETARCH}" >&2; exit 1 ;; \
+      esac \
+      && node scripts/fetch-onnxruntime.mjs "$arch" ort \
+      && ORT_LIB_LOCATION=/build/ort ORT_PREFER_DYNAMIC_LINK=1 \
+         RUSTFLAGS='-C link-arg=-Wl,-rpath,$ORIGIN' \
+         cargo build --release --locked -p astria-napi \
+      && cp target/release/libastria_napi.so packages/astria-cli/dist/astria.node \
+      && cp ort/libonnxruntime.so.1 ort/ONNX-RUNTIME-* packages/astria-cli/dist/; \
+    else \
+      cargo build --release --locked -p astria-napi ${NAPI_FEATURES} \
+      && cp target/release/libastria_napi.so packages/astria-cli/dist/astria.node; \
+    fi
 
 # The TypeScript CLI on top of the fresh binary.
 RUN npm ci --include=dev \
@@ -60,6 +83,11 @@ COPY --from=builder /build/packages/astria-cli/README.md ./README.md
 COPY --from=builder /build/packages/astria-cli/LICENSE ./LICENSE
 RUN npm install --omit=dev --omit=optional --no-audit --no-fund \
  && npm install --global --no-audit --no-fund .
+
+# The image is worth building only if its native module loads in it, so that
+# is checked before there is an image. `astria --version` would not do: the
+# CLI answers it without the module.
+RUN astria doctor
 
 ENV NODE_ENV=production
 # MCP HTTP transport port (astria mcp --http).
