@@ -60,3 +60,5 @@ medium/
 .astria-install.json
 # Native runtime sidecars are generated for package assembly.
 /packages/astria-cli/npm/**/*.dll
+# The ONNX Runtime a source build fetches (scripts/fetch-onnxruntime.mjs).
+/ort/
