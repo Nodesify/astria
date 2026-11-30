@@ -96,6 +96,45 @@ jobs:
           if (problems.length) process.exit(1);
           console.log(`server.json matches package.json: ${server.name} @ ${pkg.version}`);
           EOF
+      - name: Verify the Claude Code plugin and the platform packages match the version
+        # The plugin is installed from this repository (`/plugin marketplace
+        # add Nodesify/astria`) and is updated by its version. That version
+        # was bumped at every release up to 1.4.0, and then no step of the
+        # procedure named it: 1.6.0, 1.7.0 and 1.7.1 shipped with the plugin
+        # still at 1.4.0. The platform manifests under packages/astria-cli/npm
+        # stayed at 1.5.0, a version that was never published; the release
+        # regenerates them, so only the repository was wrong. Both are
+        # compared here, in every rehearsal and on every tag.
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+          const pkg = read('packages/astria-cli/package.json');
+          const problems = [];
+          const plugin = read('.claude-plugin/plugin.json');
+          const marketplace = read('.claude-plugin/marketplace.json');
+          if (plugin.version !== pkg.version)
+            problems.push(`.claude-plugin/plugin.json version ${plugin.version} != package.json version ${pkg.version}`);
+          const entry = (marketplace.plugins || []).find((p) => p.name === plugin.name);
+          if (!entry)
+            problems.push(`.claude-plugin/marketplace.json lists no plugin named ${plugin.name}`);
+          else if (entry.version !== pkg.version)
+            problems.push(`.claude-plugin/marketplace.json lists ${plugin.name} at ${entry.version}, package.json is ${pkg.version}`);
+          if (marketplace.metadata?.version !== pkg.version)
+            problems.push(`.claude-plugin/marketplace.json metadata version ${marketplace.metadata?.version} != package.json version ${pkg.version}`);
+          const npmDir = 'packages/astria-cli/npm';
+          const platforms = fs.existsSync(npmDir) ? fs.readdirSync(npmDir) : [];
+          if (platforms.length !== 7)
+            problems.push(`${npmDir} holds ${platforms.length} platform manifests, expected 7`);
+          for (const platform of platforms) {
+            const manifest = read(`${npmDir}/${platform}/package.json`);
+            if (manifest.version !== pkg.version)
+              problems.push(`${npmDir}/${platform}/package.json version ${manifest.version} != package.json version ${pkg.version}`);
+          }
+          for (const p of problems) console.error(`::error::${p}`);
+          if (problems.length) process.exit(1);
+          console.log(`Claude Code plugin and ${platforms.length} platform packages match package.json: ${pkg.version}`);
+          EOF
 
   build:
     runs-on: ${{ matrix.os }}

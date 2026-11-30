@@ -107,7 +107,7 @@ Releases are tagged (`vX.Y.Z`) and published by the `Release` workflow via npm t
 
 1. As work lands, pull requests add user-facing changes under `## [Unreleased]`.
 2. Before tagging, promote `[Unreleased]` to a dated `## [X.Y.Z] — YYYY-MM-DD` heading and add its compare-link reference to the file tail (`[X.Y.Z]: https://github.com/Nodesify/astria/compare/vW.X.Y...vX.Y.Z`).
-3. Tag `vX.Y.Z`. The workflow's verify job fails fast when the section is missing (`scripts/extract-changelog.mjs --check`), and the publish job uses that same section as the GitHub Release body — relative links are rewritten to the tag so the notes render on the release page.
+3. Tag `vX.Y.Z`. The workflow's verify job fails fast when the section is missing (`scripts/extract-changelog.mjs --check`), when the tag does not match the package version, and when `server.json`, the Claude Code plugin's manifest or the platform package manifests do not match it either; the publish job uses that same section as the GitHub Release body — relative links are rewritten to the tag so the notes render on the release page. The full procedure, including every file that carries the version, is in [docs/release-procedure.md](docs/release-procedure.md).
 4. The narrative release post goes to the docs-site blog (`website/blog/`); cut a versioned docs copy (`cd website && npm run docusaurus docs:version X.Y.Z`) when the release becomes the documented default.
 
 ### Platform package prerequisites
