@@ -21,6 +21,15 @@ this file is the per-version summary.
   the runtime stage and fails if the native module does not load there.
   `astria --version` would not have shown it: the CLI answers that without
   the module.
+- Fixed: the Claude Code plugin was still listed at 1.4.0. Its version was
+  bumped at every release up to 1.4.0 and then by none of 1.6.0, 1.7.0 and
+  1.7.1: no step of the release procedure named it, and nothing checked it.
+  Claude Code updates an installed plugin by its version, so those releases
+  offered no update to anyone who had installed it. It is 1.7.1.
+- CI: the release compares the plugin's manifest and the platform package
+  manifests with the package version, in every rehearsal and on every tag,
+  as it already did for `server.json`. The platform manifests in the
+  repository had stayed at 1.5.0, a version that was never published.
 
 ## [1.7.1] — 2026-11-29
 
