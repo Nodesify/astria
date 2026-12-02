@@ -44,6 +44,10 @@ this file is the per-version summary.
   package that depends on it keeps it on the vulnerable 0.7 line),
   `http-proxy-middleware` (high) and `ws` (high). `npm audit` on the site
   reports nothing again.
+- Dependencies: `fastembed` 6.1.0 and `ignore` 0.4.34 in the native module,
+  and `@napi-rs/cli` 3.11.1 for the build. Dependabot now opens its pull
+  requests against `develop`, the integration branch; sixteen had been open
+  against `main` since October.
 
 ## [1.7.1] — 2026-11-29
 

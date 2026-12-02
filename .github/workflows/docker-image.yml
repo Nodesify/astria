@@ -2,7 +2,8 @@
 # it. The image has not built since the Dockerfile was added: its native
 # module is linked against an ONNX Runtime that needs a C++ toolchain, which
 # the slim builder stage does not have. No workflow noticed. Built and used
-# on every change that is not documentation only.
+# on every pull request, and on every push to main that is not
+# documentation only.
 name: Container image
 
 on:
@@ -13,13 +14,11 @@ on:
       - "docs/**"
       - "**/*.md"
       - "LICENSE"
+  # Every pull request, documentation-only ones included. The check is
+  # required to merge, and a required check that a path filter leaves out is
+  # never reported, which would block the PR for good.
   pull_request:
     branches: [main, develop]
-    paths-ignore:
-      - "website/**"
-      - "docs/**"
-      - "**/*.md"
-      - "LICENSE"
   workflow_dispatch:
 
 permissions:
