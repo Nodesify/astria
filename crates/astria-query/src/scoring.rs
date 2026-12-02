@@ -591,9 +591,14 @@ impl LexicalIndex {
 }
 
 pub(crate) fn score_nodes(loaded: &LoadedGraph, terms: &[String]) -> ScoredNodes {
-    // In a behavior question, trailing "work" is a question cue, not a
-    // request for symbols such as gitWorkTreeStatus. Preserve it in other
-    // contexts (work queues, explicit identifiers, and document questions).
+    // In a behavior question, a trailing verb of asking is a question cue,
+    // not a request for symbols: "work" in "how does git status work" would
+    // otherwise request gitWorkTreeStatus, and "show" in "what does the
+    // diagnose health report show" requested showInfoForNode. Such a cue is
+    // often the question's rarest word, and so its salient term: the viewer
+    // function outranked diagnose() on that one word (#156). Preserve the
+    // words in other contexts (work queues, explicit identifiers, and
+    // document questions).
     let behavior_question = match (terms.first(), terms.get(1)) {
         (Some(first), Some(second)) => {
             let action = second.to_lowercase();
@@ -604,10 +609,12 @@ pub(crate) fn score_nodes(loaded: &LoadedGraph, terms: &[String]) -> ScoredNodes
         _ => false,
     };
     let trimmed_terms = if behavior_question
-        && terms
-            .last()
-            .is_some_and(|term| matches!(term.trim_end_matches(['?', '.', '!']), "work" | "works"))
-    {
+        && terms.last().is_some_and(|term| {
+            matches!(
+                term.trim_end_matches(['?', '.', '!']),
+                "work" | "works" | "show" | "shows"
+            )
+        }) {
         &terms[..terms.len() - 1]
     } else {
         terms

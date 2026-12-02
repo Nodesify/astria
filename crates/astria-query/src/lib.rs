@@ -1509,6 +1509,67 @@ at the lake house');",
     }
 
     #[test]
+    fn trailing_question_cue_is_not_the_salient_term() {
+        // "what does the diagnose health report show": "show" asks what the
+        // answer is; it does not name it. Where that word is rare it is the
+        // question's salient term, and a viewer function that merely starts
+        // with it outranked the diagnose implementation (#156). The subject
+        // words are each common here, as they are in a real repository, so
+        // the cue is the one rare word.
+        let db = open_db_in_memory().unwrap();
+        db.execute_batch(
+            "INSERT INTO nodes (id, label, file_type, source_file) VALUES
+                ('d', 'diagnose()', 'code', 'src/diagnose.rs'),
+                ('v', 'showInfoForNode()', 'code', 'src/viewer.ts'),
+                ('c', 'diagnoseCommand()', 'code', 'src/cli.ts'),
+                ('g', 'diagnoseGraph()', 'code', 'src/napi.rs'),
+                ('h', 'health()', 'code', 'src/health.rs'),
+                ('h2', 'healthGrade()', 'code', 'src/health.rs'),
+                ('r', 'writeReport()', 'code', 'src/report.rs'),
+                ('r2', 'riskReport()', 'code', 'src/report.rs');
+             INSERT INTO edges (source, target, relation, confidence, source_file) VALUES
+                ('d', 'h', 'calls', 'EXTRACTED', 'src/diagnose.rs');",
+        )
+        .unwrap();
+        let loaded = load_graph_snapshot(&db, "question-cue-test").unwrap();
+        let question = "what does the diagnose health report show";
+        let terms: Vec<String> = question.split_whitespace().map(String::from).collect();
+        let labels: Vec<&str> = score_nodes(&loaded, &terms)
+            .ranked
+            .iter()
+            .map(|(_, idx)| loaded.graph[*idx].label.as_str())
+            .collect();
+        let diagnose = labels
+            .iter()
+            .position(|label| *label == "diagnose()")
+            .unwrap();
+        let viewer = labels
+            .iter()
+            .position(|label| *label == "showInfoForNode()");
+        assert!(
+            viewer.is_none_or(|at| at > diagnose),
+            "a node matching only the question's cue outranks its subject: {labels:?}"
+        );
+        // The word still names a symbol when nothing makes it a question cue.
+        let explicit = score_nodes(&loaded, &["showInfoForNode".to_string()]).ranked;
+        assert_eq!(loaded.graph[explicit[0].1].label, "showInfoForNode()");
+        // Outside a behavior question the word is kept, and the viewer node
+        // is reached through it.
+        let other = score_nodes(
+            &loaded,
+            &[
+                "document".to_string(),
+                "show".to_string(),
+                "report".to_string(),
+            ],
+        )
+        .ranked;
+        assert!(other
+            .iter()
+            .any(|(_, idx)| loaded.graph[*idx].label == "showInfoForNode()"));
+    }
+
+    #[test]
     fn ubiquitous_terms_downweighted_so_rare_targets_seed() {
         // "scip index ingestion": "index" matches every index.* file in the
         // repo while "scip" names exactly one — the rare term must win the

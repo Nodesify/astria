@@ -30,6 +30,13 @@ this file is the per-version summary.
   manifests with the package version, in every rehearsal and on every tag,
   as it already did for `server.json`. The platform manifests in the
   repository had stayed at 1.5.0, a version that was never published.
+- Fixed: a question ending in "show" could rank a symbol that merely starts
+  with that word above the one the question names. For "what does the
+  diagnose health report show", the viewer's `showInfoForNode()` outranked
+  `diagnose()`: "show" is rare in a repository, so the scorer took it for
+  the question's decisive term. A trailing "show" is now question phrasing,
+  as "work" already was. On the 35-question set the release gates on, this
+  moves that question from rank 2 to 1 and leaves the other 34 unchanged.
 
 ## [1.7.1] — 2026-11-29
 
