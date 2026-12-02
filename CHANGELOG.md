@@ -4,6 +4,15 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- Dependencies: updated `tree-sitter-scala` (0.26.0 -> 0.26.14), `ignore`
+  (0.4.34 -> 0.4.35) and `globset` (0.4.18 -> 0.4.22), `cookie` (0.18.2 ->
+  0.18.3, fixing GHSA-8wcq-xq25-7fhm / RUSTSEC-2026-0594 on the locked optional
+  `ureq` dependency), `pin-project-lite` (0.2.17 -> 0.2.19, off the yanked
+  release), and GitHub Actions `taiki-e/install-action` (2.89.1 -> 2.90.11) and
+  `astral-sh/setup-uv` (10.3.3 -> 10.4.0).
+
 ## [1.7.2] — 2026-12-02
 
 - Fixed: the container image did not build, and had not since the Dockerfile
