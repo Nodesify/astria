@@ -1,25 +1,47 @@
 version: 2
+# Pull requests go to develop, the integration branch: main receives only
+# promoted releases, and updates opened against it sat unmerged for weeks
+# because they bypassed that flow.
 updates:
   # Workflows pin actions to commit SHAs (#version comments); Dependabot
   # raises PRs that move the SHAs when new versions ship.
   - package-ecosystem: github-actions
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
   # npm workspaces: root lockfile governs the CLI and viewer; the website
   # has its own. PRs run through the same CI (audit, build, tests).
   - package-ecosystem: npm
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
+    ignore:
+      # Major versions are taken deliberately, one at a time. commander is
+      # the CLI's runtime, and the Node types stay on the oldest Node the
+      # package supports (engines.node >= 22), so that an API missing there
+      # is a type error rather than a failure on a user's machine.
+      - dependency-name: commander
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /website
+    target-branch: develop
     schedule:
       interval: weekly
   # Cargo: lockfile bumps only (version updates), so MSRV and the audit
   # gate in CI stay the arbiters of what lands.
   - package-ecosystem: cargo
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
     versioning-strategy: lockfile-only
+    ignore:
+      # The derive macro and the napi runtime share no version line, and the
+      # macro emits code for the runtime it was released with: napi-derive
+      # 3.7 alone leaves the workspace 44 errors from compiling against napi
+      # 3.14. Move the two together, with a release rehearsal behind it.
+      - dependency-name: napi-derive

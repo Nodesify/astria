@@ -4,7 +4,7 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.7.2] — 2026-12-02
 
 - Fixed: the container image did not build, and had not since the Dockerfile
   was added in 1.0.12. `docker build -t astria .` failed at the final link
@@ -30,6 +30,24 @@ this file is the per-version summary.
   manifests with the package version, in every rehearsal and on every tag,
   as it already did for `server.json`. The platform manifests in the
   repository had stayed at 1.5.0, a version that was never published.
+- Fixed: a question ending in "show" could rank a symbol that merely starts
+  with that word above the one the question names. For "what does the
+  diagnose health report show", the viewer's `showInfoForNode()` outranked
+  `diagnose()`: "show" is rare in a repository, so the scorer took it for
+  the question's decisive term. A trailing "show" is now question phrasing,
+  as "work" already was. On the 35-question set the release gates on, this
+  moves that question from rank 2 to 1 and leaves the other 34 unchanged.
+- Security: the documentation site's dependency tree is moved past four
+  advisories, none of them in the shipped package, whose own audit is clean:
+  `cross-spawn` (critical, command injection on Windows), `websocket-driver`
+  (critical, several denials of service; overridden to 0.8.3 because the
+  package that depends on it keeps it on the vulnerable 0.7 line),
+  `http-proxy-middleware` (high) and `ws` (high). `npm audit` on the site
+  reports nothing again.
+- Dependencies: `fastembed` 6.1.0 and `ignore` 0.4.34 in the native module,
+  and `@napi-rs/cli` 3.11.1 for the build. Dependabot now opens its pull
+  requests against `develop`, the integration branch; sixteen had been open
+  against `main` since October.
 
 ## [1.7.1] — 2026-11-29
 
@@ -803,3 +821,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.7.0]: https://github.com/Nodesify/astria/compare/v1.6.0...v1.7.0
 
 [1.7.1]: https://github.com/Nodesify/astria/compare/v1.7.0...v1.7.1
+
+[1.7.2]: https://github.com/Nodesify/astria/compare/v1.7.1...v1.7.2
