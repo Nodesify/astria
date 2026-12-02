@@ -59,6 +59,7 @@ const config = {
               label: 'Next',
               banner: 'unreleased',
             },
+            '1.7.2': { banner: 'none' },
             '1.7.1': { banner: 'none' },
             '1.1.0': {
               banner: 'none',
