@@ -923,8 +923,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = fake_ytdlp(dir.path());
         let started = std::time::Instant::now();
-        let vetted = resolve_and_vet_media_urls(&fake, "https://example.com/watch?v=1", &|_| None)
-            .expect("metadata larger than a pipe must still be resolved");
+        // Linux now and then refuses to execute a script written moments
+        // before, with ETXTBSY ("Text file busy"). This test wrote it,
+        // closed it, and nothing else touches the file: it failed that way
+        // once in a coverage run and passed on the re-run, and what holds
+        // the file open at that moment is not known. The refusal is not
+        // what the test is about, so it is retried a few times, on the same
+        // file. Any other failure is reported as before.
+        let mut attempt = 0;
+        let vetted = loop {
+            attempt += 1;
+            match resolve_and_vet_media_urls(&fake, "https://example.com/watch?v=1", &|_| None) {
+                Ok(vetted) => break vetted,
+                Err(TranscribeError::Failed(message))
+                    if attempt < 5 && message.contains("Text file busy") =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => {
+                    panic!("metadata larger than a pipe must still be resolved: {error:?}")
+                }
+            }
+        };
         assert_eq!(vetted, vec!["https://example.com/a.mp3".to_string()]);
         // Far under the resolution deadline: the point is not to wait on a
         // child that is blocked on a full pipe.
