@@ -104,19 +104,25 @@ jobs:
         run: npm audit --audit-level=high
 
   deny:
-    # License + source policy (deny.toml at the repo root). Advisories
-    # deliberately stay with the audit step above: one gate per concern,
-    # no divergent ignore lists.
+    # License, source and advisory policy. Advisories come from cargo-audit,
+    # the same database the audit step in the test job reads, so there is
+    # still one list and not two: that step only reports, and on a pull
+    # request its check lands on the event's merge commit, which the pull
+    # request's head never sees, so it cannot be made required. Here a
+    # vulnerability fails a job that is required to merge. Unmaintained and
+    # yanked crates are warnings and do not fail it.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install cargo-deny
+      - name: Install cargo-deny and cargo-audit
         uses: taiki-e/install-action@682ce6c3c696a4cd5168a05f98e51aa02b877941 # v2
         with:
-          tool: cargo-deny
+          tool: cargo-deny,cargo-audit
       - name: Check licenses and sources
         run: cargo deny check licenses sources
+      - name: Check advisories
+        run: cargo audit --file Cargo.lock
 
   docs-sync:
     runs-on: ubuntu-24.04
