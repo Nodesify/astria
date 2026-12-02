@@ -4,7 +4,7 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.7.2] — 2026-12-02
 
 - Fixed: the container image did not build, and had not since the Dockerfile
   was added in 1.0.12. `docker build -t astria .` failed at the final link
@@ -821,3 +821,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.7.0]: https://github.com/Nodesify/astria/compare/v1.6.0...v1.7.0
 
 [1.7.1]: https://github.com/Nodesify/astria/compare/v1.7.0...v1.7.1
+
+[1.7.2]: https://github.com/Nodesify/astria/compare/v1.7.1...v1.7.2
