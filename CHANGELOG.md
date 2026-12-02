@@ -37,6 +37,13 @@ this file is the per-version summary.
   the question's decisive term. A trailing "show" is now question phrasing,
   as "work" already was. On the 35-question set the release gates on, this
   moves that question from rank 2 to 1 and leaves the other 34 unchanged.
+- Security: the documentation site's dependency tree is moved past four
+  advisories, none of them in the shipped package, whose own audit is clean:
+  `cross-spawn` (critical, command injection on Windows), `websocket-driver`
+  (critical, several denials of service; overridden to 0.8.3 because the
+  package that depends on it keeps it on the vulnerable 0.7 line),
+  `http-proxy-middleware` (high) and `ws` (high). `npm audit` on the site
+  reports nothing again.
 
 ## [1.7.1] — 2026-11-29
 
