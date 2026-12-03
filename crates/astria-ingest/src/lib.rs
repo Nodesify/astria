@@ -1043,6 +1043,8 @@ body"
                 std::time::Duration::from_secs(5),
             ),
             reason: ureq::Timeout::Global,
+            // Only the overall budget matters here; no per-read/per-write cap.
+            ..Default::default()
         };
         let err = resolver.resolve(&uri, &config, timeout).unwrap_err();
         assert!(err.to_string().contains("private/internal"), "got: {err}");

@@ -13,6 +13,17 @@ this file is the per-version summary.
   published 1.7.3 packages are not exposed; this keeps the lockfile clean for
   the required `deny` job, which failed on `main` as soon as the advisory
   landed.
+- Dependencies: took every update the current requirements allow, about 150
+  lockfile entries. Of the direct ones: `ureq` 3.4 → 3.5, `zip` 9.4 → 9.9,
+  `regex`, `rustls`, `serde`, `serde_json`, `webpki-roots` and three
+  tree-sitter grammars (PowerShell, SQL, Swift); underneath them `zstd` 0.13
+  → 0.14, `libc`, `cc`, `bitflags`, `hyper` and the ICU unicode tables.
+  Held back on purpose:
+  - the `napi` family stays at 3.14 / 3.6: `napi-derive` 3.7 emits a call
+    that `napi` 3.14 does not have, and they have to move together (#185);
+  - `tree-sitter-language` stays at 0.1.7: 0.1.9 requires Rust 1.90 and the
+    workspace floor is 1.89.
+  One test needed a change: `ureq` 3.5 gives `NextTimeout` two more fields.
 
 ## [1.7.3] — 2026-12-02
 
