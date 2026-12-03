@@ -4,6 +4,16 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- Security: updated `calamine` (0.38.0 → 0.39.0) past `RUSTSEC-2026-0628`,
+  published after 1.7.3 was tagged: crafted `.xls`, `.xlsb` and `.ods` files
+  cause panics and unbounded allocations in those readers. astria opens
+  spreadsheets only as `.xlsx`, which the advisory does not cover, so the
+  published 1.7.3 packages are not exposed; this keeps the lockfile clean for
+  the required `deny` job, which failed on `main` as soon as the advisory
+  landed.
+
 ## [1.7.3] — 2026-12-02
 
 - Security: bumped `cookie` (0.18.2 → 0.18.3) in `Cargo.lock` past
