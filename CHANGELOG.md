@@ -32,6 +32,18 @@ this file is the per-version summary.
   1.89. `README`, `CONTRIBUTING`, the MSRV workflow and the Dockerfile's
   builder image all say 1.90.
 - One test needed a change: `ureq` 3.5 gives `NextTimeout` two more fields.
+- CI and release workflows: `actions/github-script` 7.0.1 → 9.0.0 (#198),
+  `softprops/action-gh-release` 3.0.3 → 3.0.5 (#199) and
+  `Swatinem/rust-cache` 2.9.2 → 2.9.3 (#200). The `github-script` bump is a
+  major: v9 breaks scripts that `require('@actions/github')` or declare their
+  own `getOctokit`, and the one script that uses it (the manual workflow that
+  dismisses benchmark CodeQL alerts) does neither. A re-run of the release
+  job now replaces the generated release notes instead of appending them a
+  second time.
+- CodeQL: `github/codeql-action` 3.38.2 → 3.39.5. Dependabot had never raised
+  this update because the pin sat on a commit that carries no tag, and
+  Dependabot maps a pin to a version through the tag on that commit. It now
+  points at the commit the `v3.39.5` tag releases, so Dependabot can track it.
 
 ## [1.7.3] — 2026-12-02
 
