@@ -918,33 +918,50 @@ mod tests {
         path
     }
 
-    #[test]
-    fn media_resolution_reads_metadata_larger_than_a_pipe() {
-        let dir = tempfile::tempdir().unwrap();
-        let fake = fake_ytdlp(dir.path());
-        let started = std::time::Instant::now();
-        // Linux now and then refuses to execute a script written moments
-        // before, with ETXTBSY ("Text file busy"). This test wrote it,
-        // closed it, and nothing else touches the file: it failed that way
-        // once in a coverage run and passed on the re-run, and what holds
-        // the file open at that moment is not known. The refusal is not
-        // what the test is about, so it is retried a few times, on the same
-        // file. Any other failure is reported as before.
+    /// Serializes tests that write and immediately execute temporary shell
+    /// scripts. On Linux, another test thread calling `fork()` (`Command::spawn`)
+    /// while a script file is still open for writing inherits the writable FD
+    /// until `execve()` completes, causing `ETXTBSY` ("Text file busy") when the
+    /// script is executed right after closing it.
+    static FAKE_TOOL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_fake_tool() -> std::sync::MutexGuard<'static, ()> {
+        FAKE_TOOL_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Defense-in-depth retry for Linux `ETXTBSY` when spawning a freshly
+    /// written test script. Any other error is returned immediately.
+    fn retry_txtbsy<T>(
+        mut run: impl FnMut() -> Result<T, TranscribeError>,
+    ) -> Result<T, TranscribeError> {
         let mut attempt = 0;
-        let vetted = loop {
+        loop {
             attempt += 1;
-            match resolve_and_vet_media_urls(&fake, "https://example.com/watch?v=1", &|_| None) {
-                Ok(vetted) => break vetted,
+            match run() {
                 Err(TranscribeError::Failed(message))
                     if attempt < 5 && message.contains("Text file busy") =>
                 {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                Err(error) => {
-                    panic!("metadata larger than a pipe must still be resolved: {error:?}")
-                }
+                other => return other,
             }
-        };
+        }
+    }
+
+    #[test]
+    fn media_resolution_reads_metadata_larger_than_a_pipe() {
+        let _guard = lock_fake_tool();
+        let dir = tempfile::tempdir().unwrap();
+        let fake = fake_ytdlp(dir.path());
+        let started = std::time::Instant::now();
+        let vetted = retry_txtbsy(|| {
+            resolve_and_vet_media_urls(&fake, "https://example.com/watch?v=1", &|_| None)
+        })
+        .unwrap_or_else(|error| {
+            panic!("metadata larger than a pipe must still be resolved: {error:?}")
+        });
         assert_eq!(vetted, vec!["https://example.com/a.mp3".to_string()]);
         // Far under the resolution deadline: the point is not to wait on a
         // child that is blocked on a full pipe.
@@ -1205,12 +1222,17 @@ mod tests {
 
     #[test]
     fn demux_kills_a_stalled_ffmpeg_at_the_deadline() {
+        let _guard = lock_fake_tool();
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("clip.mp4");
         let scratch = scratch_under(dir.path());
-        force_tool_limit(Duration::from_secs(1));
+        let tool = stalled_tool(dir.path(), "ffmpeg");
         let started = Instant::now();
-        let error = demux(&stalled_tool(dir.path(), "ffmpeg"), &input, &scratch).unwrap_err();
+        let error = retry_txtbsy(|| {
+            force_tool_limit(Duration::from_secs(1));
+            demux(&tool, &input, &scratch)
+        })
+        .unwrap_err();
         assert_eq!(
             error,
             TranscribeError::Failed("ffmpeg exceeded its deadline".into())
@@ -1225,15 +1247,16 @@ mod tests {
 
     #[test]
     fn whisper_kills_a_stalled_run_at_the_deadline() {
+        let _guard = lock_fake_tool();
         let dir = tempfile::tempdir().unwrap();
         let scratch = scratch_under(dir.path());
-        force_tool_limit(Duration::from_secs(1));
-        let error = run_whisper(
-            &stalled_tool(dir.path(), "whisper-cli"),
-            &dir.path().join("model.bin"),
-            &dir.path().join("audio.wav"),
-            &scratch,
-        )
+        let tool = stalled_tool(dir.path(), "whisper-cli");
+        let model = dir.path().join("model.bin");
+        let wav = dir.path().join("audio.wav");
+        let error = retry_txtbsy(|| {
+            force_tool_limit(Duration::from_secs(1));
+            run_whisper(&tool, &model, &wav, &scratch)
+        })
         .unwrap_err();
         assert_eq!(
             error,
@@ -1244,23 +1267,21 @@ mod tests {
 
     #[test]
     fn whisper_transcript_is_read_back_and_failures_keep_the_reason() {
+        let _guard = lock_fake_tool();
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("model.bin");
         let wav = dir.path().join("audio.wav");
         fs::write(&wav, b"RIFF").unwrap();
 
-        let text = run_whisper(
-            &transcribing_whisper(dir.path()),
-            &model,
-            &wav,
-            &scratch_under(dir.path()),
-        )
-        .unwrap();
+        let ok_tool = transcribing_whisper(dir.path());
+        let scratch = scratch_under(dir.path());
+        let text = retry_txtbsy(|| run_whisper(&ok_tool, &model, &wav, &scratch)).unwrap();
         assert_eq!(text.trim(), "a transcript");
 
         let failed = dir.path().join("failed");
         fs::create_dir(&failed).unwrap();
-        let error = run_whisper(&failing_whisper(dir.path()), &model, &wav, &failed).unwrap_err();
+        let fail_tool = failing_whisper(&failed);
+        let error = retry_txtbsy(|| run_whisper(&fail_tool, &model, &wav, &failed)).unwrap_err();
         match error {
             TranscribeError::Failed(message) => {
                 assert!(message.starts_with("whisper-cli failed"), "{message}");

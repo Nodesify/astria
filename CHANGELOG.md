@@ -4,14 +4,19 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.7.3] — 2026-12-02
 
-- Dependencies: updated `tree-sitter-scala` (0.26.0 -> 0.26.14), `ignore`
-  (0.4.34 -> 0.4.35) and `globset` (0.4.18 -> 0.4.22), `cookie` (0.18.2 ->
-  0.18.3, fixing GHSA-8wcq-xq25-7fhm / RUSTSEC-2026-0594 on the locked optional
-  `ureq` dependency), `pin-project-lite` (0.2.17 -> 0.2.19, off the yanked
-  release), and GitHub Actions `taiki-e/install-action` (2.89.1 -> 2.90.11) and
-  `astral-sh/setup-uv` (10.3.3 -> 10.4.0).
+- Security: bumped `cookie` (0.18.2 → 0.18.3) in `Cargo.lock` past
+  `GHSA-8wcq-xq25-7fhm` / `RUSTSEC-2026-0594` (private cookie nonce reuse
+  across `fork()` on the locked optional `ureq` dependency via `cookie_store`),
+  and moved `pin-project-lite` (0.2.17 → 0.2.19) off a yanked release.
+- Dependencies: updated `tree-sitter-scala` (0.26.0 → 0.26.14), `ignore`
+  (0.4.34 → 0.4.35) and `globset` (0.4.18 → 0.4.22), and GitHub Actions
+  `taiki-e/install-action` (2.89.1 → 2.90.11) and `astral-sh/setup-uv`
+  (10.3.3 → 10.4.0).
+- CI: `cargo audit --file Cargo.lock` now runs inside the required `deny` job
+  so a vulnerable Rust dependency blocks merging; unmaintained and yanked
+  crates remain warnings.
 
 ## [1.7.2] — 2026-12-02
 
@@ -832,3 +837,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.7.1]: https://github.com/Nodesify/astria/compare/v1.7.0...v1.7.1
 
 [1.7.2]: https://github.com/Nodesify/astria/compare/v1.7.1...v1.7.2
+
+[1.7.3]: https://github.com/Nodesify/astria/compare/v1.7.2...v1.7.3
