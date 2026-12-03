@@ -40,6 +40,10 @@ this file is the per-version summary.
   dismisses benchmark CodeQL alerts) does neither. A re-run of the release
   job now replaces the generated release notes instead of appending them a
   second time.
+- CodeQL: `github/codeql-action` 3.38.2 → 3.39.5. Dependabot had never raised
+  this update because the pin sat on a commit that carries no tag, and
+  Dependabot maps a pin to a version through the tag on that commit. It now
+  points at the commit the `v3.39.5` tag releases, so Dependabot can track it.
 
 ## [1.7.3] — 2026-12-02
 
