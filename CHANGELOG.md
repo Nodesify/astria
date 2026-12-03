@@ -18,12 +18,16 @@ this file is the per-version summary.
   `regex`, `rustls`, `serde`, `serde_json`, `webpki-roots` and three
   tree-sitter grammars (PowerShell, SQL, Swift); underneath them `zstd` 0.13
   → 0.14, `libc`, `cc`, `bitflags`, `hyper` and the ICU unicode tables.
-  Held back on purpose:
-  - the `napi` family stays at 3.14 / 3.6: `napi-derive` 3.7 emits a call
-    that `napi` 3.14 does not have, and they have to move together (#185);
-  - `tree-sitter-language` stays at 0.1.7: 0.1.9 requires Rust 1.90 and the
-    workspace floor is 1.89.
-  One test needed a change: `ureq` 3.5 gives `NextTimeout` two more fields.
+- Dependencies: the `napi` family moves together to 3.16 (`napi` 3.14 →
+  3.16, `napi-derive` 3.6 → 3.7, its backend 6.1 → 8.0, `napi-build` 2.6 →
+  2.7, `napi-sys` 3.4.0 → 3.4.1). The derive macro emits code for the runtime
+  it was released with, so updating either alone does not compile; 1.7.2 had
+  taken neither for that reason (#185). Verified across the boundary: the
+  release module builds against 3.16, and the CLI's 170 tests pass with it,
+  56 of them end to end through the binding.
+- Held back on purpose: `tree-sitter-language` stays at 0.1.7, because 0.1.9
+  requires Rust 1.90 and the workspace floor is 1.89.
+- One test needed a change: `ureq` 3.5 gives `NextTimeout` two more fields.
 
 ## [1.7.3] — 2026-12-02
 
