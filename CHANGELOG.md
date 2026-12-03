@@ -25,8 +25,12 @@ this file is the per-version summary.
   taken neither for that reason (#185). Verified across the boundary: the
   release module builds against 3.16, and the CLI's 170 tests pass with it,
   56 of them end to end through the binding.
-- Held back on purpose: `tree-sitter-language` stays at 0.1.7, because 0.1.9
-  requires Rust 1.90 and the workspace floor is 1.89.
+- **Breaking** for anyone building from source: the minimum supported Rust
+  version is now 1.90, up from 1.89. The only dependency that needs it is
+  `tree-sitter-language` 0.1.9; every other crate in the lockfile is happy
+  on 1.89 or older. It follows the release where 1.7.0 raised the floor to
+  1.89. `README`, `CONTRIBUTING`, the MSRV workflow and the Dockerfile's
+  builder image all say 1.90.
 - One test needed a change: `ureq` 3.5 gives `NextTimeout` two more fields.
 
 ## [1.7.3] — 2026-12-02

@@ -103,5 +103,5 @@ jieba-rs = "0.7"
 
 [workspace.package]
 # rusqlite 0.41+ (the first line bundling SQLite 3.54, RUSTSEC-2026-0459)
-# requires 1.89.
-rust-version = "1.89"
+# requires 1.89; tree-sitter-language 0.1.9 requires 1.90.
+rust-version = "1.90"
