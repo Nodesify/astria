@@ -3,7 +3,8 @@ name = "astria-paths"
 version = "1.0.0"
 edition = "2021"
 license = "MIT"
-# MSRV floor comes from the dependency tree (rusqlite since 0.41 requires 1.89)
+# MSRV floor comes from the dependency tree (rusqlite since 0.41 requires 1.89;
+# tree-sitter-language since 0.1.9 requires 1.90)
 rust-version.workspace = true
 # workspace-internal: distributed via npm (@nodesify/astria), not crates.io
 publish = false

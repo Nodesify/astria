@@ -42,6 +42,9 @@ updates:
     ignore:
       # The derive macro and the napi runtime share no version line, and the
       # macro emits code for the runtime it was released with: napi-derive
-      # 3.7 alone leaves the workspace 44 errors from compiling against napi
-      # 3.14. Move the two together, with a release rehearsal behind it.
+      # 3.7 alone left the workspace 44 errors from compiling against napi
+      # 3.14. A solo bump of either does not compile, so neither is taken
+      # from a Dependabot PR; move the family together (napi, napi-derive,
+      # napi-derive-backend, napi-build, napi-sys), with a release rehearsal
+      # behind it. Done that way after 1.7.3.
       - dependency-name: napi-derive

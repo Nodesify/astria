@@ -82,7 +82,7 @@ cd packages/astria-cli && npm ci && npm run build
 
 See [Contributing](CONTRIBUTING.md#development-setup) for macOS and Windows native artifact paths.
 
-Requires Rust 1.89+ (declared as `rust-version` in the workspace) and Node.js >= 22.
+Requires Rust 1.90+ (declared as `rust-version` in the workspace) and Node.js >= 22.
 
 On Linux with glibc, a plain build links an ONNX Runtime that needs the `libstdc++` of GCC 13 or newer, which Ubuntu 24.04 and Debian 13 ship and older releases do not. To build a module that loads on Ubuntu 22.04, Debian 12 and RHEL 9 as well, as the published packages do, build against Microsoft's ONNX Runtime and keep it beside the module:
 
