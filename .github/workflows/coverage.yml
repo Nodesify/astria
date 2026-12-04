@@ -1,8 +1,10 @@
 name: Coverage
 
+# Runs once per change, like CI: on pull requests and on pushes to `main`, so
+# a `develop` branch with an open pull request is not measured twice.
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
