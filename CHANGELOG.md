@@ -14,6 +14,12 @@ this file is the per-version summary.
   something ran and failed is left alone, as is one that has had five
   attempts or whose pull request or branch has moved on since. Until now each
   such cancellation left a required check red until someone re-ran the job.
+- CI: CI, CodeQL, Coverage and MSRV now run once per change, on pull requests
+  and on pushes to `main`. Until now they also ran on pushes to `develop`, so
+  a `develop` branch with an open pull request was built twice for every push,
+  and the checks of both runs had to pass before the pull request could merge.
+  A push to `develop` without a pull request now starts nothing; it is tested
+  when a pull request is opened.
 
 ## [1.8.0] — 2026-12-04
 

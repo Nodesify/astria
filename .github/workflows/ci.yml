@@ -1,8 +1,14 @@
 name: CI
 
+# Runs once per change: on pull requests, whose required checks are read off
+# the head commit, and on pushes to `main`, which are squash merges. A push to
+# `develop` starts nothing by itself. It used to start a second run beside the
+# one of the open pull request, and a job cancelled for runner capacity then
+# had to be re-run and waited for twice. A `develop` push without a pull
+# request is tested when the pull request is opened. release.yml calls this.
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
     branches: [main, develop]
   workflow_call:
