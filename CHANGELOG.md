@@ -4,6 +4,17 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- CI: a job that GitHub cancels before a runner picks it up, as happens to
+  macOS runners at capacity, is re-run without anyone asking. Each time CI
+  finishes, the `Re-run CI cancelled for runner capacity` workflow runs
+  `scripts/ci-rerun.mjs`, which re-runs the failed jobs of a run only when
+  every job of it that did not pass was cancelled that way. A run in which
+  something ran and failed is left alone, as is one that has had five
+  attempts or whose pull request or branch has moved on since. Until now each
+  such cancellation left a required check red until someone re-ran the job.
+
 ## [1.8.0] — 2026-12-04
 
 - **Breaking** for anyone building from source: the minimum supported Rust

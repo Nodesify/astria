@@ -1,0 +1,51 @@
+# GitHub sometimes cancels a queued job without a runner ever picking it up,
+# most often on macOS. The run then finishes as a failure in which the
+# cancelled job has no runner and no step, and the required checks on a pull
+# request stay red until someone re-runs the job by hand.
+#
+# Each time CI finishes, this asks scripts/ci-rerun.mjs to re-run such runs,
+# and it re-runs nothing else. A run is left alone when any of its unfinished
+# jobs actually ran, when it has had its attempts, or when its pull request or
+# branch has moved on since. Triggering on completion keeps this quiet while
+# nothing is running, and the script also looks back over the last few hours,
+# so a run missed on one pass is picked up on the next.
+name: Re-run CI cancelled for runner capacity
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Say what would be re-run, and re-run nothing
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+# One pass at a time: two CI runs finishing together must not both re-run the
+# same job.
+concurrency:
+  group: ci-rerun
+
+jobs:
+  rerun:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Re-run the CI runs cancelled before a runner took them
+        run: node scripts/ci-rerun.mjs ${{ inputs.dry_run == true && '--dry-run' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          WORKFLOW_IDS: ci.yml
+          LOOKBACK_HOURS: '6'
+          MAX_ATTEMPTS: '5'
