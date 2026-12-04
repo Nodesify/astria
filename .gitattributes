@@ -3,7 +3,11 @@
 # `packages/viewer` and embedded into the Rust exporter via `include_str!`;
 # `scripts/check-viewer-bundle.mjs` already fails CI on drift, so a stale copy
 # is a build error, not something a reviewer should read in a pull request.
-crates/astria-export/assets/viewer.js linguist-generated=true -diff
+# The exporter embeds the bundle as it sits in the checkout, so it is kept LF
+# on every platform: git's `core.autocrlf` would otherwise give a Windows
+# checkout a CRLF bundle, and exports from a Windows build would differ from
+# the exports of every other platform.
+crates/astria-export/assets/viewer.js linguist-generated=true -diff text eol=lf
 
 # Preserve historical evaluation artifacts and their recorded input hashes.
 medium/evidence/2026-10-06/** -text

@@ -20,6 +20,15 @@ this file is the per-version summary.
   and the checks of both runs had to pass before the pull request could merge.
   A push to `develop` without a pull request now starts nothing; it is tested
   when a pull request is opened.
+- The viewer bundle drift check (`scripts/check-viewer-bundle.mjs`) no longer
+  fails on a Windows checkout. It compared the committed bundle with a fresh
+  build byte for byte, and git's `core.autocrlf` gives a Windows checkout CRLF
+  line endings, which esbuild carries into the bundle. It now compares with
+  line endings reduced to LF. The bundle itself is kept LF in every checkout
+  from now on, by `.gitattributes`. The Rust exporter embeds it as it sits in
+  the checkout, so until now the Windows binaries embedded a CRLF bundle and
+  exported HTML that differed from the export of every other platform inside
+  the viewer script.
 
 ## [1.8.0] — 2026-12-04
 
