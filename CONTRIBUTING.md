@@ -93,6 +93,7 @@ your agreement to it.** No signature form is required.
 3. `cargo test` and `cd packages/astria-cli && npm test` must pass.
 4. `cd website && npm run build` must pass if you touched the docs.
 5. Open a PR describing *what* and *why*; link any related issues.
+6. Wait for the required checks. GitHub sometimes cancels a queued job without a runner ever picking it up, most often on macOS; the job then shows as cancelled with no step run. A workflow re-runs such runs each time CI finishes, so wait for that instead of re-running by hand. A check that stays red after it has run is a real failure.
 
 ## Reporting bugs and security issues
 
