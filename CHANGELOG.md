@@ -4,8 +4,15 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.8.0] — 2026-12-04
 
+- **Breaking** for anyone building from source: the minimum supported Rust
+  version is now 1.90, up from 1.89. The only dependency that needs it is
+  `tree-sitter-language` 0.1.9; every other crate in the lockfile is happy
+  on 1.89 or older. It follows the release where 1.7.0 raised the floor to
+  1.89. `README`, `CONTRIBUTING`, the MSRV workflow and the Dockerfile's
+  builder image all say 1.90. The published npm packages are prebuilt, so
+  `npm install` is unaffected.
 - Security: updated `calamine` (0.38.0 → 0.39.0) past `RUSTSEC-2026-0628`,
   published after 1.7.3 was tagged: crafted `.xls`, `.xlsb` and `.ods` files
   cause panics and unbounded allocations in those readers. astria opens
@@ -17,7 +24,9 @@ this file is the per-version summary.
   lockfile entries. Of the direct ones: `ureq` 3.4 → 3.5, `zip` 9.4 → 9.9,
   `regex`, `rustls`, `serde`, `serde_json`, `webpki-roots` and three
   tree-sitter grammars (PowerShell, SQL, Swift); underneath them `zstd` 0.13
-  → 0.14, `libc`, `cc`, `bitflags`, `hyper` and the ICU unicode tables.
+  → 0.14, `libc`, `cc`, `bitflags`, `hyper` and the ICU unicode tables. The lockfile
+  is now fully current. One test needed a change: `ureq` 3.5 gives
+  `NextTimeout` two more fields.
 - Dependencies: the `napi` family moves together to 3.16 (`napi` 3.14 →
   3.16, `napi-derive` 3.6 → 3.7, its backend 6.1 → 8.0, `napi-build` 2.6 →
   2.7, `napi-sys` 3.4.0 → 3.4.1). The derive macro emits code for the runtime
@@ -25,13 +34,6 @@ this file is the per-version summary.
   taken neither for that reason (#185). Verified across the boundary: the
   release module builds against 3.16, and the CLI's 170 tests pass with it,
   56 of them end to end through the binding.
-- **Breaking** for anyone building from source: the minimum supported Rust
-  version is now 1.90, up from 1.89. The only dependency that needs it is
-  `tree-sitter-language` 0.1.9; every other crate in the lockfile is happy
-  on 1.89 or older. It follows the release where 1.7.0 raised the floor to
-  1.89. `README`, `CONTRIBUTING`, the MSRV workflow and the Dockerfile's
-  builder image all say 1.90.
-- One test needed a change: `ureq` 3.5 gives `NextTimeout` two more fields.
 - CI and release workflows: `actions/github-script` 7.0.1 → 9.0.0 (#198),
   `softprops/action-gh-release` 3.0.3 → 3.0.5 (#199) and
   `Swatinem/rust-cache` 2.9.2 → 2.9.3 (#200). The `github-script` bump is a
@@ -880,3 +882,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.7.2]: https://github.com/Nodesify/astria/compare/v1.7.1...v1.7.2
 
 [1.7.3]: https://github.com/Nodesify/astria/compare/v1.7.2...v1.7.3
+
+[1.8.0]: https://github.com/Nodesify/astria/compare/v1.7.3...v1.8.0

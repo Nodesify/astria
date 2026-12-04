@@ -1,6 +1,6 @@
 {
   "name": "@nodesify/astria-linux-arm64-gnu",
-  "version": "1.7.3",
+  "version": "1.8.0",
   "cpu": [
     "arm64"
   ],
