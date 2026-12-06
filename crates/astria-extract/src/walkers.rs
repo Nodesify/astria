@@ -594,12 +594,33 @@ pub(crate) fn walk_structural<'a>(state: &mut ExtractionState<'a>, node: &Node<'
 
         if passes_filter {
             let import_text = node_text(node, state.source);
-            let module_name = extract_import_module(import_text, kind, state.cfg.name);
-            if let Some(mod_name) = module_name {
-                let target_id = make_module_target_id(&mod_name);
+            // A Rust `use` tree names many paths (`a::{b, c}`), and a whole
+            // path — not its first segment — is what cross-file resolution
+            // binds. An alias rides along for re-export lookups.
+            let targets: Vec<String> = if state.cfg.name == "Rust" {
+                let leaves = crate::langs::rust::use_leaves(import_text);
+                if leaves.is_empty() {
+                    extract_import_module(import_text, kind, state.cfg.name)
+                        .into_iter()
+                        .collect()
+                } else {
+                    leaves
+                        .into_iter()
+                        .map(|leaf| match leaf.alias {
+                            Some(alias) => format!("{} as {alias}", leaf.path),
+                            None => leaf.path,
+                        })
+                        .collect()
+                }
+            } else {
+                extract_import_module(import_text, kind, state.cfg.name)
+                    .into_iter()
+                    .collect()
+            };
+            for target in targets {
                 state.edges.push(ExtractedEdge {
                     source: state.file_id.clone(),
-                    target: target_id,
+                    target: make_module_target_id(&target),
                     relation: "imports".to_string(),
                     confidence: "EXTRACTED".to_string(),
                     confidence_score: Some(1.0),
@@ -908,6 +929,40 @@ pub(crate) fn walk_structural<'a>(state: &mut ExtractionState<'a>, node: &Node<'
     }
 }
 
+/// The string literal `text` starts with, without its quotes.
+fn quoted_literal(text: &str) -> Option<&str> {
+    let quote = *text.as_bytes().first()?;
+    if !matches!(quote, b'"' | b'\'' | b'`') {
+        return None;
+    }
+    let inner = &text[1..];
+    let end = inner.find(quote as char).unwrap_or(inner.len());
+    Some(&inner[..end])
+}
+
+/// The module of `import … from 'm'` and `export … from 'm'`: the string
+/// after the `from` keyword. Only a whole word is that keyword — a binding
+/// may be called `fromEvent`, and the first substring used to win.
+fn module_after_from(text: &str) -> Option<&str> {
+    let is_identifier_byte =
+        |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$';
+    for (start, _) in text.match_indices("from") {
+        let end = start + "from".len();
+        let word_start = start == 0 || !is_identifier_byte(text.as_bytes()[start - 1]);
+        let after = &text[end..];
+        let word_end = !after
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| is_identifier_byte(*byte));
+        if word_start && word_end {
+            if let Some(module) = quoted_literal(after.trim_start()).filter(|m| !m.is_empty()) {
+                return Some(module);
+            }
+        }
+    }
+    None
+}
+
 /// Best-effort module name extraction from import text.
 /// Dispatches on language first to avoid conflicts between languages
 /// that share the same tree-sitter node kinds (e.g. "import_statement"
@@ -923,20 +978,24 @@ fn extract_import_module(text: &str, kind: &str, language: &str) -> Option<Strin
             let module = first.split('.').next()?;
             Some(module.to_string())
         }
-        ("JavaScript" | "TypeScript", "import_statement" | "import_declaration") => {
-            if let Some(pos) = text.find("from") {
-                let after_from = &text[pos + 4..];
-                let trimmed = after_from.trim();
-                let module = trimmed
-                    .trim_start_matches('"')
-                    .trim_start_matches('\'')
-                    .trim_start_matches('`')
-                    .split(&['"', '\'', '`'][..])
-                    .next()
-                    .unwrap_or("");
-                if !module.is_empty() {
-                    return Some(module.to_string());
-                }
+        (
+            "JavaScript" | "TypeScript",
+            "import_statement" | "import_declaration" | "export_statement",
+        ) => {
+            // `import { x } from 'm'`, and the same of a re-export.
+            if let Some(module) = module_after_from(text) {
+                return Some(module.to_string());
+            }
+            // Side-effect import: `import 'm'`.
+            let side_effect = text
+                .trim()
+                .strip_prefix("import")
+                .map(str::trim_start)
+                .and_then(quoted_literal)
+                .filter(|module| !module.is_empty())
+                .map(str::to_string);
+            if side_effect.is_some() {
+                return side_effect;
             }
             // Require-style: require('module')
             if let Some(pos) = text.find("require(") {

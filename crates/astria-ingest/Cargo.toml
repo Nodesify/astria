@@ -13,6 +13,7 @@ publish = false
 astria-audio = { workspace = true }
 astria-core = { workspace = true }
 astria-extract = { workspace = true }
+astria-paths = { workspace = true }
 sha2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -21,6 +22,5 @@ url = { workspace = true }
 scip = "0.10"
 protobuf = "=3.7.2"
 protobuf-json-mapping = "=3.7.2"
-
-[dev-dependencies]
+# Indexer output and error logs are written to a fresh directory per run.
 tempfile = "3"

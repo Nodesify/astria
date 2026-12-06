@@ -359,6 +359,9 @@ fn extract_inner(
         &mut results,
         (!imports.is_empty()).then_some(&imports),
     );
+    // Rust: qualified paths the generic resolver left open — `crate::`,
+    // `self::`, `super::`, crate names — read off the module layout.
+    crate::langs::rust_infer::run(&mut results);
 
     // Type-aware resolution (TypeScript family): receiver calls resolve
     // through declared types — constructor parameter properties, typed
@@ -806,14 +809,794 @@ mod tests {
         )
         .unwrap();
         let db = open_db_in_memory().unwrap();
-        let results = extract(&[def, caller], dir.path(), &db).unwrap();
-        let all_edges: Vec<&ExtractedEdge> = results.iter().flat_map(|r| r.edges.iter()).collect();
-        assert!(
-            all_edges
-                .iter()
-                .any(|e| e.relation == "calls" && e.target.ends_with("::load_graph_db")),
-            "qualified call should resolve to the definition id, got targets: {:?}",
-            all_edges.iter().map(|e| &e.target).collect::<Vec<_>>()
+        let results = extract(&[def.clone(), caller.clone()], dir.path(), &db).unwrap();
+        let calls: Vec<&ExtractedEdge> = results
+            .iter()
+            .find(|r| r.file_path == caller)
+            .unwrap()
+            .edges
+            .iter()
+            .filter(|e| e.relation == "calls")
+            .collect();
+        // The raw target `pipeline::load_graph_db` ends with the same
+        // `::load_graph_db` as the definition id: only the whole id proves
+        // the edge was bound.
+        assert_eq!(calls.len(), 1, "one call in the caller");
+        assert_eq!(
+            calls[0].target,
+            rust_definition(&results, &def, "load_graph_db")
+        );
+        assert_eq!(calls[0].confidence, "RESOLVED");
+    }
+
+    /// A two-crate Rust workspace. `astria-core` re-exports its modules the
+    /// four ways real code does; `astria-app` exercises paths from inside a
+    /// nested module.
+    ///
+    /// ```text
+    /// crates/core/src/lib.rs            pub mod {aliasing, db, langs, other, types}
+    /// crates/core/src/db.rs             open_db, open_db_in_memory
+    /// crates/core/src/langs/mod.rs      pub mod config; pub use config::missing_language;
+    /// crates/core/src/langs/config.rs   env_var, missing_language, Config::load
+    /// crates/core/src/types.rs          Options::default, shared
+    /// crates/core/src/other.rs          shared
+    /// crates/core/src/aliasing.rs       work  (re-exported as `run`)
+    /// crates/app/src/lib.rs             mod util; pub mod inner;
+    /// crates/app/src/util.rs            helper, util_only
+    /// crates/app/src/inner/mod.rs       pub mod deep; from_mod
+    /// crates/app/src/inner/deep.rs      leaf
+    /// ```
+    fn rust_workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |relative: &str, text: &str| {
+            let path = dir.path().join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+        };
+        write(
+            "crates/core/Cargo.toml",
+            "[package]\nname = \"astria-core\"\n",
+        );
+        write(
+            "crates/core/src/lib.rs",
+            concat!(
+                "pub mod aliasing;\npub mod db;\npub mod langs;\npub mod names;\npub mod other;\npub mod types;\n",
+                "pub use db::{open_db, open_db_in_memory};\n",
+                "pub use langs::config::{env_var, Config};\n",
+                "pub use names::names;\n",
+                "pub use types::*;\npub use other::*;\n",
+                "pub use aliasing::work as run;\n",
+            ),
+        );
+        write(
+            "crates/core/src/db.rs",
+            "pub fn open_db() {}\npub fn open_db_in_memory() {}\n",
+        );
+        write(
+            "crates/core/src/langs/mod.rs",
+            "pub mod config;\npub use config::missing_language;\n",
+        );
+        write(
+            "crates/core/src/langs/config.rs",
+            concat!(
+                "pub fn env_var() {}\npub fn missing_language() {}\n",
+                "pub struct Config;\nimpl Config {\n    pub fn load() {}\n}\n",
+            ),
+        );
+        write(
+            "crates/core/src/types.rs",
+            "pub struct Options;\nimpl Options {\n    pub fn default() {}\n}\npub fn shared() {}\n",
+        );
+        write("crates/core/src/other.rs", "pub fn shared() {}\n");
+        write("crates/core/src/aliasing.rs", "pub fn work() {}\n");
+        write("crates/core/src/names.rs", "pub fn names() {}\n");
+        write(
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"astria-app\"\n",
+        );
+        write("crates/app/src/lib.rs", "mod util;\npub mod inner;\n");
+        write(
+            "crates/app/src/util.rs",
+            "pub fn helper() {}\npub fn util_only() {}\n",
+        );
+        write(
+            "crates/app/src/inner/mod.rs",
+            "pub mod deep;\npub fn from_mod() {}\n",
+        );
+        write("crates/app/src/inner/deep.rs", "pub fn leaf() {}\n");
+        dir
+    }
+
+    fn rust_files(dir: &std::path::Path) -> Vec<PathBuf> {
+        fn visit(dir: &std::path::Path, files: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    visit(&path, files);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        visit(dir, &mut files);
+        files.sort();
+        files
+    }
+
+    /// Append `imports` and a function holding `statements`, one per line, to
+    /// a workspace file. Returns the file and the first statement's line, so
+    /// each statement's edge is found by where it was written.
+    fn rust_statements(
+        dir: &std::path::Path,
+        relative: &str,
+        imports: &[&str],
+        statements: &[&str],
+    ) -> (PathBuf, usize) {
+        let mut text = fs::read_to_string(dir.join(relative)).unwrap();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let first = text.lines().count() + imports.len() + 2;
+        for statement in imports {
+            text.push_str(statement);
+            text.push('\n');
+        }
+        text.push_str("pub fn under_test() {\n");
+        for statement in statements {
+            text.push_str("    ");
+            text.push_str(statement);
+            text.push('\n');
+        }
+        text.push_str("}\n");
+        let path = dir.join(relative);
+        fs::write(&path, text).unwrap();
+        (path, first)
+    }
+
+    /// The id of the definition whose id ends in `qualified` (`helper`,
+    /// `Config::load`): a method is scoped as `<file>_Config::load`. A file
+    /// id can hold the same text (`…_names_rs_…`), so a `::` boundary wins.
+    fn rust_definition(results: &[Extraction], file: &Path, qualified: &str) -> String {
+        let nodes = &results.iter().find(|e| e.file_path == file).unwrap().nodes;
+        nodes
+            .iter()
+            .find(|node| node.id.ends_with(&format!("::{qualified}")))
+            .or_else(|| {
+                nodes.iter().find(|node| {
+                    node.id
+                        .rsplit_once(qualified)
+                        .is_some_and(|(head, _)| head.ends_with("::") || head.ends_with('_'))
+                })
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "no definition {qualified}; nodes: {:?}",
+                    nodes
+                        .iter()
+                        .map(|node| (
+                            node.id.as_str(),
+                            node.label.as_str(),
+                            node.node_type.as_str()
+                        ))
+                        .collect::<Vec<_>>()
+                )
+            })
+            .id
+            .clone()
+    }
+
+    /// The id of `file`'s file-level node.
+    fn rust_file_node(results: &[Extraction], file: &Path) -> String {
+        results
+            .iter()
+            .find(|e| e.file_path == file)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|node| node.node_type == "file")
+            .unwrap()
+            .id
+            .clone()
+    }
+
+    fn rust_edge_at<'a>(
+        results: &'a [Extraction],
+        file: &Path,
+        relation: &str,
+        line: usize,
+    ) -> &'a ExtractedEdge {
+        results
+            .iter()
+            .find(|e| e.file_path == file)
+            .unwrap()
+            .edges
+            .iter()
+            .find(|e| e.relation == relation && e.source_line == Some(line as u32))
+            .unwrap_or_else(|| panic!("no {relation} edge at line {line}"))
+    }
+
+    /// Extract the whole workspace and return the results.
+    fn rust_extract(dir: &std::path::Path) -> Vec<Extraction> {
+        extract(&rust_files(dir), dir, &open_db_in_memory().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn rust_module_paths_bind_calls_to_their_definition() {
+        let dir = rust_workspace();
+        let (deep, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/deep.rs",
+            &["use crate::util;"],
+            &[
+                "crate::util::helper()",
+                "self::leaf()",
+                "super::from_mod()",
+                "super::super::util::helper()",
+                "astria_core::db::open_db()",
+                "astria_core::langs::config::missing_language()",
+                // A type's method, spelled through its module.
+                "astria_core::langs::config::Config::load()",
+                // A module brought into scope by `use` is named bare.
+                "util::helper()",
+            ],
+        );
+        let results = rust_extract(dir.path());
+        let path = |relative: &str| dir.path().join(relative);
+        let expected = [
+            rust_definition(&results, &path("crates/app/src/util.rs"), "helper"),
+            rust_definition(&results, &deep, "leaf"),
+            rust_definition(&results, &path("crates/app/src/inner/mod.rs"), "from_mod"),
+            rust_definition(&results, &path("crates/app/src/util.rs"), "helper"),
+            rust_definition(&results, &path("crates/core/src/db.rs"), "open_db"),
+            rust_definition(
+                &results,
+                &path("crates/core/src/langs/config.rs"),
+                "missing_language",
+            ),
+            rust_definition(
+                &results,
+                &path("crates/core/src/langs/config.rs"),
+                "Config::load",
+            ),
+            rust_definition(&results, &path("crates/app/src/util.rs"), "helper"),
+        ];
+        for (offset, expected) in expected.iter().enumerate() {
+            let edge = rust_edge_at(&results, &deep, "calls", first + offset);
+            assert_eq!(
+                (edge.target.as_str(), edge.confidence.as_str()),
+                (expected.as_str(), "RESOLVED"),
+                "statement {}",
+                offset + 1
+            );
+        }
+    }
+
+    #[test]
+    fn rust_reexports_lead_calls_to_the_defining_file() {
+        let dir = rust_workspace();
+        let (deep, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/deep.rs",
+            &[],
+            &[
+                "astria_core::open_db()",
+                "astria_core::env_var()",
+                "astria_core::Config::load()",
+                "astria_core::Options::default()",
+                "astria_core::run()",
+            ],
+        );
+        let results = rust_extract(dir.path());
+        let path = |relative: &str| dir.path().join(relative);
+        let expected = [
+            rust_definition(&results, &path("crates/core/src/db.rs"), "open_db"),
+            rust_definition(
+                &results,
+                &path("crates/core/src/langs/config.rs"),
+                "env_var",
+            ),
+            rust_definition(
+                &results,
+                &path("crates/core/src/langs/config.rs"),
+                "Config::load",
+            ),
+            rust_definition(
+                &results,
+                &path("crates/core/src/types.rs"),
+                "Options::default",
+            ),
+            rust_definition(&results, &path("crates/core/src/aliasing.rs"), "work"),
+        ];
+        for (offset, expected) in expected.iter().enumerate() {
+            let edge = rust_edge_at(&results, &deep, "calls", first + offset);
+            assert_eq!(
+                (edge.target.as_str(), edge.confidence.as_str()),
+                (expected.as_str(), "RESOLVED"),
+                "statement {}",
+                offset + 1
+            );
+        }
+    }
+
+    #[test]
+    fn rust_super_from_a_mod_file_reaches_the_crate_root() {
+        let dir = rust_workspace();
+        let (module, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/mod.rs",
+            &[],
+            &["super::util::helper()"],
+        );
+        let results = rust_extract(dir.path());
+        let edge = rust_edge_at(&results, &module, "calls", first);
+        assert_eq!(
+            edge.target,
+            rust_definition(
+                &results,
+                &dir.path().join("crates/app/src/util.rs"),
+                "helper"
+            )
+        );
+    }
+
+    #[test]
+    fn rust_crate_paths_from_a_top_level_module_file_reach_the_crate_root() {
+        // A file directly under `src/` is a module of the crate, not a crate
+        // of its own: `crate::` and `super::` both start at `src/lib.rs`.
+        let dir = rust_workspace();
+        let (util, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/util.rs",
+            &[],
+            &[
+                "crate::util::helper()",
+                "crate::inner::from_mod()",
+                "crate::util::util_only()",
+                "super::inner::from_mod()",
+            ],
+        );
+        let results = rust_extract(dir.path());
+        let path = |relative: &str| dir.path().join(relative);
+        let expected = [
+            rust_definition(&results, &util, "helper"),
+            rust_definition(&results, &path("crates/app/src/inner/mod.rs"), "from_mod"),
+            rust_definition(&results, &util, "util_only"),
+            rust_definition(&results, &path("crates/app/src/inner/mod.rs"), "from_mod"),
+        ];
+        for (offset, expected) in expected.iter().enumerate() {
+            let edge = rust_edge_at(&results, &util, "calls", first + offset);
+            assert_eq!(
+                (edge.target.as_str(), edge.confidence.as_str()),
+                (expected.as_str(), "RESOLVED"),
+                "statement {}",
+                offset + 1
+            );
+        }
+    }
+
+    #[test]
+    fn rust_reexport_named_like_its_module_wins_in_call_position() {
+        // `mod repo_map; pub use repo_map::repo_map;` — a module and the
+        // function re-exported beside it share a name. A call spells the
+        // function; the module only shares the name.
+        let dir = rust_workspace();
+        let (deep, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/deep.rs",
+            &[],
+            &["astria_core::names()"],
+        );
+        let results = rust_extract(dir.path());
+        let edge = rust_edge_at(&results, &deep, "calls", first);
+        assert_eq!(
+            edge.target,
+            rust_definition(
+                &results,
+                &dir.path().join("crates/core/src/names.rs"),
+                "names"
+            )
+        );
+        assert_eq!(edge.confidence, "RESOLVED");
+    }
+
+    #[test]
+    fn rust_imports_bind_to_workspace_files_and_keep_external_crates_collapsed() {
+        let dir = rust_workspace();
+        const IMPORTS: [&str; 7] = [
+            "use crate::util;",
+            "use astria_core::db::open_db;",
+            "use astria_core::env_var;",
+            "use astria_core::{db, langs};",
+            "use std::collections::HashMap;",
+            "use std::{io, fs};",
+            // A crate nothing in the corpus knows: the path lands nowhere, so
+            // it must not fall back to the importing file itself.
+            "use serde::de::DeserializeOwned;",
+        ];
+        let (deep, first) =
+            rust_statements(dir.path(), "crates/app/src/inner/deep.rs", &IMPORTS, &[]);
+        let results = rust_extract(dir.path());
+        let path = |relative: &str| dir.path().join(relative);
+        let node = |relative: &str| rust_file_node(&results, &path(relative));
+        let imports: Vec<(String, Option<u32>, String)> = results
+            .iter()
+            .find(|e| e.file_path == deep)
+            .unwrap()
+            .edges
+            .iter()
+            .filter(|e| e.relation == "imports")
+            .map(|e| (e.target.clone(), e.source_line, e.confidence.clone()))
+            .collect();
+        // The imports sit on the `IMPORTS` lines above the function body.
+        let line = |index: usize| Some((first - IMPORTS.len() - 1 + index) as u32);
+        let expected: Vec<(String, Option<u32>, String)> = vec![
+            (
+                node("crates/app/src/util.rs"),
+                line(0),
+                "RESOLVED".to_string(),
+            ),
+            (
+                node("crates/core/src/db.rs"),
+                line(1),
+                "RESOLVED".to_string(),
+            ),
+            (
+                node("crates/core/src/langs/config.rs"),
+                line(2),
+                "RESOLVED".to_string(),
+            ),
+            (
+                node("crates/core/src/db.rs"),
+                line(3),
+                "RESOLVED".to_string(),
+            ),
+            (
+                node("crates/core/src/langs/mod.rs"),
+                line(3),
+                "RESOLVED".to_string(),
+            ),
+            // An external crate keeps the shape it always had: one edge per
+            // `use` statement, to the crate name.
+            ("std".to_string(), line(4), "EXTRACTED".to_string()),
+            ("std".to_string(), line(5), "EXTRACTED".to_string()),
+            ("serde".to_string(), line(6), "EXTRACTED".to_string()),
+        ];
+        assert_eq!(imports, expected);
+    }
+
+    #[test]
+    fn rust_integration_test_files_are_their_own_crate() {
+        // Every file directly under `tests/` is a separate crate: `crate::`
+        // there means that file, not the package's `src/lib.rs`.
+        let dir = rust_workspace();
+        let helpers = dir.path().join("crates/app/tests/integration/helpers.rs");
+        fs::create_dir_all(helpers.parent().unwrap()).unwrap();
+        fs::write(&helpers, "pub fn support() {}\n").unwrap();
+        let integration = dir.path().join("crates/app/tests/integration.rs");
+        fs::write(&integration, "mod helpers;\n").unwrap();
+        let (integration, first) = rust_statements(
+            dir.path(),
+            "crates/app/tests/integration.rs",
+            &[],
+            &["crate::helpers::support()"],
+        );
+        let results = rust_extract(dir.path());
+        let edge = rust_edge_at(&results, &integration, "calls", first);
+        assert_eq!(edge.target, rust_definition(&results, &helpers, "support"));
+        assert_eq!(edge.confidence, "RESOLVED");
+    }
+
+    #[test]
+    fn rust_crate_name_paths_from_an_integration_test_reach_the_library() {
+        let dir = rust_workspace();
+        // A module file beside a directory of its submodules, as astria-napi
+        // lays out `pipeline.rs` + `pipeline/`.
+        fs::create_dir_all(dir.path().join("crates/core/src/db")).unwrap();
+        fs::write(
+            dir.path().join("crates/core/src/db/extra.rs"),
+            "pub fn extra() {}\n",
+        )
+        .unwrap();
+        let db = dir.path().join("crates/core/src/db.rs");
+        let mut text = fs::read_to_string(&db).unwrap();
+        text.push_str("pub mod extra;\n");
+        fs::write(&db, text).unwrap();
+        // A same-named function elsewhere: the bare name alone is ambiguous,
+        // the path through the crate is not.
+        let util = dir.path().join("crates/app/src/util.rs");
+        let mut text = fs::read_to_string(&util).unwrap();
+        text.push_str("pub fn open_db() {}\n");
+        fs::write(&util, text).unwrap();
+        let library = dir.path().join("crates/app/tests/library.rs");
+        fs::create_dir_all(library.parent().unwrap()).unwrap();
+        fs::write(&library, "\n").unwrap();
+        let (test, first) = rust_statements(
+            dir.path(),
+            "crates/app/tests/library.rs",
+            &[],
+            &[
+                "astria_core::db::open_db()",
+                "astria_core::db::extra::extra()",
+            ],
+        );
+        let results = rust_extract(dir.path());
+        let path = |relative: &str| dir.path().join(relative);
+        let expected = [
+            rust_definition(&results, &path("crates/core/src/db.rs"), "open_db"),
+            rust_definition(&results, &path("crates/core/src/db/extra.rs"), "extra"),
+        ];
+        for (offset, expected) in expected.iter().enumerate() {
+            let edge = rust_edge_at(&results, &test, "calls", first + offset);
+            assert_eq!(
+                (edge.target.as_str(), edge.confidence.as_str()),
+                (expected.as_str(), "RESOLVED"),
+                "statement {}",
+                offset + 1
+            );
+        }
+    }
+
+    /// A module laid out like `astria-napi`'s pipeline: a function named like
+    /// one in the crate root, a glob re-export at module level, and a
+    /// `mod tests` that imports the module's own scope.
+    ///
+    /// ```text
+    /// crates/core/src/lib.rs                  pub mod pipeline; pub fn run_pipeline
+    /// crates/core/src/pipeline.rs       1     use std::collections::HashMap;
+    ///                                   2     use astria_core::db;
+    ///                                   3-5   run_pipeline, run_pipeline_with, load_graph_db
+    ///                                   6-7   mod export_mod; pub use export_mod::*;
+    ///                                   9-16  mod tests { use super::*; … super::run_pipeline(); db::open_db(); }
+    /// crates/core/src/pipeline/export_mod.rs  thing
+    /// ```
+    ///
+    /// Returns the module file and the first statement's line in the
+    /// integration test that calls into it.
+    fn rust_pipeline_module(dir: &std::path::Path) -> (PathBuf, usize) {
+        let core = dir.join("crates/core/src");
+        let mut lib = fs::read_to_string(core.join("lib.rs")).unwrap();
+        lib.push_str("pub mod pipeline;\npub fn run_pipeline() {}\n");
+        fs::write(core.join("lib.rs"), lib).unwrap();
+        fs::write(
+            core.join("pipeline.rs"),
+            concat!(
+                "use std::collections::HashMap;\n",
+                "use astria_core::db;\n",
+                "pub fn run_pipeline() {}\n",
+                "pub fn run_pipeline_with() {}\n",
+                "pub fn load_graph_db() {}\n",
+                "mod export_mod;\n",
+                "pub use export_mod::*;\n",
+                "#[cfg(test)]\n",
+                "mod tests {\n",
+                "    use super::*;\n",
+                "    #[test]\n",
+                "    fn runs() {\n",
+                "        super::run_pipeline();\n",
+                "        db::open_db();\n",
+                "    }\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+        fs::create_dir_all(core.join("pipeline")).unwrap();
+        fs::write(core.join("pipeline/export_mod.rs"), "pub fn thing() {}\n").unwrap();
+        let library = dir.join("crates/app/tests/library.rs");
+        fs::create_dir_all(library.parent().unwrap()).unwrap();
+        fs::write(&library, "\n").unwrap();
+        rust_statements(
+            dir,
+            "crates/app/tests/library.rs",
+            &[],
+            &[
+                "astria_core::pipeline::run_pipeline()",
+                "astria_core::pipeline::run_pipeline_with()",
+                "astria_core::pipeline::load_graph_db()",
+                "astria_core::pipeline::thing()",
+            ],
+        )
+    }
+
+    #[test]
+    fn rust_use_inside_an_inline_module_is_not_a_reexport() {
+        // `mod tests { use super::*; }` imports into the test module; it does
+        // not re-export the crate root from `pipeline`. Read as a re-export,
+        // it answered `pipeline::run_pipeline` with the crate root's
+        // same-named function too, and the call bound to nothing.
+        let dir = rust_workspace();
+        let (test, first) = rust_pipeline_module(dir.path());
+        let results = rust_extract(dir.path());
+        let path = |relative: &str| dir.path().join(relative);
+        let expected = [
+            rust_definition(
+                &results,
+                &path("crates/core/src/pipeline.rs"),
+                "run_pipeline",
+            ),
+            rust_definition(
+                &results,
+                &path("crates/core/src/pipeline.rs"),
+                "run_pipeline_with",
+            ),
+            rust_definition(
+                &results,
+                &path("crates/core/src/pipeline.rs"),
+                "load_graph_db",
+            ),
+            // The module-level glob is still a re-export.
+            rust_definition(
+                &results,
+                &path("crates/core/src/pipeline/export_mod.rs"),
+                "thing",
+            ),
+        ];
+        for (offset, expected) in expected.iter().enumerate() {
+            let edge = rust_edge_at(&results, &test, "calls", first + offset);
+            assert_eq!(
+                (edge.target.as_str(), edge.confidence.as_str()),
+                (expected.as_str(), "RESOLVED"),
+                "statement {}",
+                offset + 1
+            );
+        }
+    }
+
+    #[test]
+    fn rust_super_inside_an_inline_module_stays_in_its_file() {
+        // Inside `mod tests`, `super` is the file's own module — not the one
+        // above the file. The module and the crate root both define
+        // `run_pipeline`, so the two readings name different functions.
+        let dir = rust_workspace();
+        rust_pipeline_module(dir.path());
+        // The crate root's function stays reachable under its own path.
+        let (deep, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/deep.rs",
+            &[],
+            &["astria_core::run_pipeline()"],
+        );
+        let results = rust_extract(dir.path());
+        let path = |relative: &str| dir.path().join(relative);
+        let pipeline = path("crates/core/src/pipeline.rs");
+        let edge = rust_edge_at(&results, &pipeline, "calls", 13);
+        assert_eq!(
+            edge.target,
+            rust_definition(&results, &pipeline, "run_pipeline")
+        );
+        assert_eq!(edge.confidence, "RESOLVED");
+        // A name the test module reaches through the file's own `use`.
+        let edge = rust_edge_at(&results, &pipeline, "calls", 14);
+        assert_eq!(
+            edge.target,
+            rust_definition(&results, &path("crates/core/src/db.rs"), "open_db")
+        );
+        assert_eq!(edge.confidence, "RESOLVED");
+        let edge = rust_edge_at(&results, &deep, "calls", first);
+        assert_eq!(
+            edge.target,
+            rust_definition(&results, &path("crates/core/src/lib.rs"), "run_pipeline")
+        );
+        assert_eq!(edge.confidence, "RESOLVED");
+    }
+
+    #[test]
+    fn rust_reexports_are_followed_as_far_as_their_visibility_reaches() {
+        // `pub(crate) use` is a re-export to the rest of its crate — the
+        // common way a crate's `lib.rs` shares its helpers. A plain `use` is
+        // not: it names the item inside its own module only, so a path from
+        // another crate through it reaches nothing.
+        let dir = rust_workspace();
+        let core = dir.path().join("crates/core/src");
+        fs::write(core.join("http.rs"), "pub(crate) fn post_json() {}\n").unwrap();
+        fs::write(core.join("hidden.rs"), "pub fn secret() {}\n").unwrap();
+        let mut lib = fs::read_to_string(core.join("lib.rs")).unwrap();
+        lib.push_str(
+            "mod http;\npub(crate) use http::post_json;\nmod hidden;\nuse hidden::secret;\n",
+        );
+        fs::write(core.join("lib.rs"), lib).unwrap();
+        let (db, first) = rust_statements(
+            dir.path(),
+            "crates/core/src/db.rs",
+            &[],
+            &["crate::post_json()", "crate::secret()"],
+        );
+        let (deep, second) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/deep.rs",
+            &[],
+            &["astria_core::secret()"],
+        );
+        let results = rust_extract(dir.path());
+        // Another module of the same crate reaches the `pub(crate)` re-export,
+        // and — being inside the crate — the private `use` as well.
+        for (offset, file, name) in [
+            (0, "crates/core/src/http.rs", "post_json"),
+            (1, "crates/core/src/hidden.rs", "secret"),
+        ] {
+            let edge = rust_edge_at(&results, &db, "calls", first + offset);
+            assert_eq!(
+                (edge.target.as_str(), edge.confidence.as_str()),
+                (
+                    rust_definition(&results, &dir.path().join(file), name).as_str(),
+                    "RESOLVED"
+                ),
+                "statement {}",
+                offset + 1
+            );
+        }
+        let edge = rust_edge_at(&results, &deep, "calls", second);
+        assert_eq!(
+            (edge.target.as_str(), edge.confidence.as_str()),
+            ("astria_core::secret", "INFERRED")
+        );
+    }
+
+    #[test]
+    fn rust_paths_stay_unresolved_when_nothing_unique_answers() {
+        let dir = rust_workspace();
+        let (deep, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/deep.rs",
+            &[],
+            &[
+                "crate::missing::thing()",
+                // `shared` is re-exported from two globbed modules.
+                "astria_core::shared()",
+                "std::fs::read_to_string()",
+            ],
+        );
+        let results = rust_extract(dir.path());
+        for (offset, target) in [
+            "crate::missing::thing",
+            "astria_core::shared",
+            "std::fs::read_to_string",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let edge = rust_edge_at(&results, &deep, "calls", first + offset);
+            assert_eq!(
+                (edge.target.as_str(), edge.confidence.as_str()),
+                (target, "INFERRED"),
+                "statement {}",
+                offset + 1
+            );
+        }
+    }
+
+    #[test]
+    fn rust_crate_name_shared_by_two_crates_binds_nothing() {
+        let dir = rust_workspace();
+        let dup = dir.path().join("crates/dup");
+        fs::create_dir_all(dup.join("src")).unwrap();
+        fs::write(
+            dup.join("Cargo.toml"),
+            "[package]\nname = \"astria-core\"\n",
+        )
+        .unwrap();
+        fs::write(dup.join("src/lib.rs"), "pub fn open_db() {}\n").unwrap();
+        let (deep, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/deep.rs",
+            &[],
+            &["astria_core::db::open_db()", "crate::util::helper()"],
+        );
+        let results = rust_extract(dir.path());
+        let by_name = rust_edge_at(&results, &deep, "calls", first);
+        assert_eq!(
+            (by_name.target.as_str(), by_name.confidence.as_str()),
+            ("astria_core::db::open_db", "INFERRED")
+        );
+        // Paths inside the caller's own crate are unaffected.
+        let by_crate = rust_edge_at(&results, &deep, "calls", first + 1);
+        assert_eq!(
+            by_crate.target,
+            rust_definition(
+                &results,
+                &dir.path().join("crates/app/src/util.rs"),
+                "helper"
+            )
         );
     }
 
@@ -830,13 +1613,54 @@ mod tests {
         )
         .unwrap();
         let db = open_db_in_memory().unwrap();
-        let results = extract(&[def, caller], dir.path(), &db).unwrap();
-        let all_edges: Vec<&ExtractedEdge> = results.iter().flat_map(|r| r.edges.iter()).collect();
-        assert!(
-            all_edges.iter().any(|e| e.relation == "calls"
-                && (e.target.ends_with("::helper") || e.target.contains("helpers::helper"))),
-            "crate-qualified call should produce a calls edge, got: {:?}",
-            all_edges.iter().map(|e| &e.target).collect::<Vec<_>>()
+        let results = extract(&[def.clone(), caller.clone()], dir.path(), &db).unwrap();
+        let calls: Vec<&ExtractedEdge> = results
+            .iter()
+            .find(|r| r.file_path == caller)
+            .unwrap()
+            .edges
+            .iter()
+            .filter(|e| e.relation == "calls")
+            .collect();
+        assert_eq!(calls.len(), 1, "one call in the caller");
+        assert_eq!(calls[0].target, rust_definition(&results, &def, "helper"));
+        assert_eq!(calls[0].confidence, "RESOLVED");
+    }
+
+    #[test]
+    fn rust_imports_of_unindexed_modules_collapse_to_their_crate() {
+        // Nothing here says where `db` lives, and `std` is not in the corpus:
+        // both imports stay what they were before paths were followed — one
+        // edge per `use` statement, named after the crate. `pub use` used to
+        // be read as a path of its own and produced a stub named `pub use crate`.
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("lib.rs");
+        fs::write(
+            &lib,
+            concat!(
+                "use std::collections::HashMap;\n",
+                "pub use crate::db::{open_db, open_db_in_memory as open_mem};\n",
+            ),
+        )
+        .unwrap();
+        let results = extract(
+            std::slice::from_ref(&lib),
+            dir.path(),
+            &open_db_in_memory().unwrap(),
+        )
+        .unwrap();
+        let imports: Vec<(&str, Option<u32>, &str)> = results[0]
+            .edges
+            .iter()
+            .filter(|e| e.relation == "imports")
+            .map(|e| (e.target.as_str(), e.source_line, e.confidence.as_str()))
+            .collect();
+        assert_eq!(
+            imports,
+            [
+                ("std", Some(1), "EXTRACTED"),
+                ("crate", Some(2), "EXTRACTED"),
+            ]
         );
     }
 
@@ -890,6 +1714,93 @@ mod tests {
                 .any(|e| e.relation == "calls" && e.target.ends_with("::helper")),
             "macro_rules! bodies must stay untouched"
         );
+    }
+
+    #[test]
+    fn ts_reexports_are_imports_of_their_source() {
+        // A barrel re-exports what another module defines: `export { x }
+        // from './x.js'` is a dependency on that file, the same as an
+        // import, and used to produce no edge at all.
+        let dir = tempfile::tempdir().unwrap();
+        let util = dir.path().join("util.ts");
+        fs::write(
+            &util,
+            "export function load(): number {\n    return 1;\n}\n",
+        )
+        .unwrap();
+        let barrel = dir.path().join("index.ts");
+        fs::write(
+            &barrel,
+            concat!(
+                "export { load } from './util.js';\n",
+                "export * as util from './util.js';\n",
+                "export function own(): number {\n    return 2;\n}\n",
+            ),
+        )
+        .unwrap();
+        let results = extract(
+            &[util.clone(), barrel.clone()],
+            dir.path(),
+            &open_db_in_memory().unwrap(),
+        )
+        .unwrap();
+        let util_node = &results
+            .iter()
+            .find(|r| r.file_path == util)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.node_type == "file")
+            .unwrap()
+            .id;
+        let barrel = results.iter().find(|r| r.file_path == barrel).unwrap();
+        let imports: Vec<(&str, Option<u32>, &str)> = barrel
+            .edges
+            .iter()
+            .filter(|e| e.relation == "imports")
+            .map(|e| (e.target.as_str(), e.source_line, e.confidence.as_str()))
+            .collect();
+        assert_eq!(
+            imports,
+            [
+                (util_node.as_str(), Some(1), "RESOLVED"),
+                (util_node.as_str(), Some(2), "RESOLVED"),
+            ]
+        );
+        // What the barrel declares itself is still a definition.
+        assert!(barrel.nodes.iter().any(|n| n.label == "own()"));
+    }
+
+    #[test]
+    fn js_binding_names_containing_from_do_not_hide_the_module() {
+        // `from` is the keyword only as a whole word before a string: the
+        // first substring used to win, and `fromEvent` turned the module of
+        // this import into `Event, fromPairs } from`. A side-effect import
+        // (`import 'reflect-metadata'`) used to produce no edge at all.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("app.js");
+        fs::write(
+            &file,
+            concat!(
+                "import { fromEvent, fromPairs } from 'rxjs';\n",
+                "import { fromPairs as pairs } from 'lodash';\n",
+                "import 'reflect-metadata';\n",
+            ),
+        )
+        .unwrap();
+        let results = extract(
+            std::slice::from_ref(&file),
+            dir.path(),
+            &open_db_in_memory().unwrap(),
+        )
+        .unwrap();
+        let imports: Vec<&str> = results[0]
+            .edges
+            .iter()
+            .filter(|e| e.relation == "imports")
+            .map(|e| e.target.as_str())
+            .collect();
+        assert_eq!(imports, ["rxjs", "lodash", "reflect-metadata"]);
     }
 
     #[test]

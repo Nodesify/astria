@@ -7,7 +7,7 @@ keywords: [cli, commands, flags, reference]
 
 # CLI reference
 
-All query and read commands accept `--graph .` to point at an existing `.astria/` directory (defaults to the current directory); mutating commands (`run`, `update`, `watch`, `merge`, `diff`, `global`, `add`, `save-result`, `reflect`, `install`) operate on their own arguments instead — `add`, `save-result`, and `reflect` also accept `--graph`.
+All query and read commands accept `--graph .` to point at an existing `.astria/` directory (defaults to the current directory); mutating commands (`run`, `update`, `watch`, `merge`, `diff`, `global`, `add`, `scip`, `save-result`, `reflect`, `install`) operate on their own arguments instead — `add`, `save-result`, and `reflect` also accept `--graph`.
 
 ## Building the graph
 
@@ -36,6 +36,26 @@ The published indexing policy is saved in `.astria/indexing-profile.json` withou
 Watch installs its listener before startup reconciliation, coalesces changes, and bounds continuous debounce with `--max-wait`. It runs one owned update child at a time, queues another when needed, and stops that child on shutdown.
 
 `update` can explicitly disable saved options with `--no-embed`, `--no-label-communities`, and `--no-deep`, and re-enable merging with `--dedup`. Disabling embeddings removes stored vectors and similarity edges; a cached model does not trigger embedding work when the effective policy disables it. Use `--embed` to enable it again. Paid-option changes follow the refresh/budget rules above.
+
+### Compiler indexes (call precision) {#compiler-indexes}
+
+A `calls` edge the name heuristic cannot place ends at a stub named after the method, so the callers of every same-named `area()` share one target. `astria scip` registers a compiler index that the next build uses to bind those calls to the definitions the compiler names:
+
+```bash
+astria scip <path>                  # Index a Cargo project with rust-analyzer scip, or a tsconfig project with scip-typescript, and register it
+astria scip <path> --json           # ...machine-readable registration (id, tool, version, documents, occurrences, seconds)
+astria scip <path> --root <dir>     # ...index a subdirectory instead of the project root (with --import: the index's own root)
+astria scip <path> --download       # ...let npx fetch @sourcegraph/scip-typescript when the project has not installed it
+astria scip <path> --import <file>  # Register an index made elsewhere (e.g. in CI) instead of running an indexer
+astria scip <path> --list           # Show the registered indexes and what the last build bound through them
+astria scip <path> --remove <id>    # Forget an index; the next update republishes the graph without it
+```
+
+Running the indexer needs the tool once: `rust-analyzer` ships with the Rust toolchain (`rustup component add rust-analyzer`), and `scip-typescript` installs as a devDependency (`npm install --save-dev @sourcegraph/scip-typescript`) — `--download` fetches it with `npx` for that run only, never during `update`. An imported index is matched to the local checkout by document path, so an index built in CI binds the project it is imported into; `--root` names a subdirectory when the index was made for one.
+
+Binding is per document and never touches the extraction: a document whose content hash still matches the one the index was sealed against binds, and one edited since indexing keeps its name-derived edges until it is indexed again — the rest of the index stays in use. Bound calls are `RESOLVED` at score 0.9 (the name heuristic uses 0.85), a name-derived edge the index confirms keeps its 0.85, and an edge the index contradicts is rewritten to the compiler's target and counted as a correction. Calls into std or external crates stay `INFERRED`: the index names only the project's own definitions. On ripgrep the share of calls bound to a definition went from 24.2% to 50.7%, with 14 heuristic bindings corrected; on astria's own repository 330 calls bound, 4,611 name bindings were confirmed and none were wrong, the 11.3 MB index taking 44 s to make and 126 ms of an 11 s build to apply.
+
+Registered indexes live in `.astria/scip/` (the raw index plus a JSON sidecar of tool, version, time and per-document hashes), and registering one for the same directory and toolchain replaces the previous one. `astria status` lists them with their age, stale-document count and last binding. `[scip] auto = true` in `.astria.toml` indexes changed documents again during `update`; without it, `astria scip` is the only way an index changes. This layer is separate from `astria add --scip`, which files an index's symbols as nodes of their own.
 
 Builds also pick up, automatically:
 
@@ -83,11 +103,13 @@ astria history [--limit 20] [--graph .]        # Show recent query history
 
 `path` reports conservative confidence: among equal-length shortest routes it returns the one whose weakest hop is weakest, marks that hop with `*`, and ends with a summary naming it (plus the equal-route count when there was a tie). Each hop prints its evidence — `[EXTRACTED]`/`[DECLARED]` stay bare; other classes show their numeric score, e.g. `[INFERRED 0.75]`. Weaker parallel edges between the same pair are preserved as `also seen` lines instead of being dropped.
 
-`affected` reports the evidence tier of every hop. `RESOLVED` (the default case) marks a call expression extracted from source whose name bound to exactly one definition — trustworthy for impact analysis. `EXTRACTED` marks directly-verified facts (contains/imports). Hops reached through `INFERRED` edges — no source locus, or a name too common to bind — are marked with a legend line, so a blast radius never presents guesswork as verified. A seed expands to every member nested under it — a file's classes and the methods inside them — so callers of a method are reported from the file's own blast radius.
+`affected` reports the evidence tier of every hop. `RESOLVED` (the default case) marks a call expression extracted from source whose name bound to exactly one definition — trustworthy for impact analysis. `EXTRACTED` marks directly-verified facts (contains/imports). Hops reached through `INFERRED` edges — no source locus, or a name too common to bind — are marked with a legend line, so a blast radius never presents guesswork as verified. A seed expands to every member nested under it — a file's classes and the methods inside them — so callers of a method are reported from the file's own blast radius. A file path is a valid seed (`astria affected crates/core/src/lib.rs`): it names that file's node, so the result starts from the file's own edges — the files that import it included — and then expands to the symbols the file declares.
 
 `god-nodes`, `communities`, and `neighbors` give the CLI the same answers the [MCP tools](./mcp-tools) expose, so scripts and non-MCP agents can reach them too.
 
-TypeScript import resolution uses project metadata: exact and wildcard `tsconfig` path aliases with `baseUrl`, workspace package entries, and scoped subpaths can resolve to authored source files. Generated build output is not substituted for authored source. Changes to graph-input configuration refresh affected bindings on the next update.
+TypeScript import resolution uses project metadata: exact and wildcard `tsconfig` path aliases with `baseUrl`, workspace package entries, and scoped subpaths can resolve to authored source files. Generated build output is not substituted for authored source. Changes to graph-input configuration refresh affected bindings on the next update. A project on NodeNext writes relative imports with a `.js` or `.jsx` extension; such a specifier binds to the TypeScript source it is compiled from (`.ts`, `.tsx`, `.d.ts`), not to a missing file. A barrel's `export … from './x'` and a side-effect `import './x'` are import edges like any other import.
+
+Rust binds qualified paths through the module layout rather than by name: `crate::…`, `self::…`, `super::…`, a workspace crate name, and `pub use` re-exports each land on the defining file's item when exactly one definition answers, and stay unresolved otherwise. The result shows in `affected` — a call written as `crate::config::load()` is a `RESOLVED` call from the calling function, so that caller appears in `load`'s blast radius instead of ending at a stub.
 
 `status` judges freshness from the graph itself, not just file timestamps: every `run`/`update` stamps the npm CLI version and the extraction-rules version into the graph, and `status --json` exposes them (`astriaVersion`, `extractionHashVersion`, `currentExtractionHashVersion`, `extractionOutdated`) so tooling can detect a graph that predates the installed binary's extraction rules. Graphs built before stamping report nulls.
 

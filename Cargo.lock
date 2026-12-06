@@ -258,6 +258,7 @@ dependencies = [
  "astria-audio",
  "astria-core",
  "astria-extract",
+ "astria-paths",
  "protobuf",
  "protobuf-json-mapping",
  "scip",

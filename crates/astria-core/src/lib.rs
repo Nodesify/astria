@@ -39,7 +39,12 @@ pub mod writer_lock;
 /// v19: a call to a function's own parameter is no longer bound to a
 /// same-named definition (Python, JavaScript family); Maven manifests are
 /// parsed structurally (namespaces, dependency scope, property placeholders).
-pub const EXTRACTION_HASH_VERSION: &str = "v19";
+/// v20: a `.js`/`.jsx` import under NodeNext binds to the TypeScript file it
+/// is compiled from; barrel re-exports (`export … from`) and side-effect
+/// imports are import edges; Rust `use` declarations keep every leaf of their
+/// path, and qualified Rust paths (`crate::`, `self::`, `super::`, crate
+/// names, `pub use` re-exports) bind through the module layout.
+pub const EXTRACTION_HASH_VERSION: &str = "v20";
 
 /// Reads `ASTRIA_<name>`. Empty values count as unset. There is no legacy
 /// spelling fallback: pre-1.0 configurations rebuild with current names.

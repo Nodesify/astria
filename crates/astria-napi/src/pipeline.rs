@@ -297,6 +297,9 @@ fn run_pipeline_inner(
     }
     let detected = astria_detect::detect(root, db)?;
     performance.record("discovery");
+    // Registered compiler indexes, refreshed first when the project asked
+    // for it: a changed set republishes the graph below, bound or unbound.
+    let scip_stage = crate::scip::stage(root, astria_dir, db);
     let configuration = semantic_pass::configuration()?;
     let build_configuration = format!("{configuration}:dedup={}", options.dedup);
     let previous_configuration: Option<String> = db
@@ -335,6 +338,7 @@ fn run_pipeline_inner(
         || !detected.removed.is_empty()
         || !pending_retry.is_empty()
         || gws_stale > 0
+        || scip_stage.changed
         || previous_configuration.as_deref() != Some(build_configuration.as_str());
     performance.record("configuration_and_remote_freshness");
     // Reuse only a fully completed structural pass with unchanged generation,
@@ -394,6 +398,15 @@ fn run_pipeline_inner(
         let files = graph_update::corpus(root, &detected);
         let mut extractions = astria_extract::extract(&files, root, db)?;
         performance.record("extraction_and_references");
+        // A registered compiler index resolves the calls the tree-sitter
+        // resolvers leave inferred, before anything downstream reads them.
+        let scip_bindings = if scip_stage.active() {
+            let bindings = scip_stage.bind(root, &mut extractions);
+            performance.record("scip_binding");
+            bindings
+        } else {
+            Default::default()
+        };
         let semantic_stats =
             semantic_pass::enrich_with_semantics(&files, &mut extractions, db, &configuration)?;
         performance.record("semantic_extraction");
@@ -435,6 +448,9 @@ fn run_pipeline_inner(
         // After publish: the manifest rows it wrote must exist before their
         // per-file extraction status can land on them.
         record_extraction_status(root, db, &extractions);
+        if scip_stage.active() {
+            crate::scip::record(db, &scip_stage, &scip_bindings);
+        }
         (build_result, semantic_stats)
     } else {
         (

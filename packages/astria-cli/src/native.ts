@@ -191,3 +191,6 @@ export const globalList = fn('globalList');
 export const globalPath = fn('globalPath');
 export const ingestScip = fn('ingestScip');
 export const ingestPostgres = fn('ingestPostgres');
+export const scipIndex = fn('scipIndex');
+export const scipList = fn('scipList');
+export const scipRemove = fn('scipRemove');

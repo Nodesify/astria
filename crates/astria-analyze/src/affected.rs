@@ -125,22 +125,36 @@ fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<String> {
     }
 
     // Source-file suffix: "src/lib.rs" or "lib.rs" should find the file node.
-    let norm_query = query.replace('\\', "/");
-    let suffix = format!("%{}", norm_query.trim_start_matches('/'));
-    let mut stmt = db.prepare("SELECT id, source_file FROM nodes WHERE source_file LIKE ?1")?;
+    // `_` matches any one character in LIKE; in a path it is itself, or
+    // `astria_core/src/lib.rs` also named `astria-core/src/lib.rs`.
+    let forward = query.replace('\\', "/");
+    let escaped = forward
+        .trim_start_matches('/')
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let suffix = format!("%{escaped}");
+    let mut stmt =
+        db.prepare("SELECT id, source_file FROM nodes WHERE source_file LIKE ?1 ESCAPE '\\'")?;
     let candidates: Vec<(String, String)> = stmt
         .query_map(rusqlite::params![suffix], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
         .filter_map(|r| r.ok())
         .collect();
-    match candidates.len() {
-        1 => Ok(candidates[0].0.clone()),
-        n if n > 1 => Err(AstriaError::Graph(format!(
-            "ambiguous path '{query}' — {n} nodes match; use one of: {}",
+    // A path names a file, not "every node in it": a real file holds its own
+    // node beside all of its symbols. File nodes have single-segment ids,
+    // definitions are `file::symbol`.
+    let ids = candidates.iter();
+    let mut files = ids.filter(|(id, _)| !id.contains("::"));
+    match (candidates.as_slice(), files.next(), files.next()) {
+        ([only], ..) => Ok(only.0.clone()),
+        (_, Some(file), None) => Ok(file.0.clone()),
+        ([], ..) => Err(AstriaError::Graph(format!("node not found: '{query}'"))),
+        _ => Err(AstriaError::Graph(format!(
+            "ambiguous path '{query}' — {} nodes match; use one of: {}",
+            candidates.len(),
             describe_candidates(&candidates)
         ))),
-        _ => Err(AstriaError::Graph(format!("node not found: '{query}'"))),
     }
 }
 
@@ -461,6 +475,37 @@ mod tests {
 
         let by_path = affected(&db, "src/route.rs", 1, None).unwrap();
         assert_eq!(by_path.seed, "route");
+    }
+
+    #[test]
+    fn path_seed_names_the_file_among_its_symbols() {
+        // A real file holds its own node beside every symbol in it, so a
+        // path query always matched several nodes and was rejected as
+        // ambiguous: `affected <file>` only ever worked on an empty file.
+        let db = open_db_in_memory().unwrap();
+        db.execute_batch(
+            "
+            INSERT INTO nodes (id, label, file_type, source_file) VALUES
+              ('src_util_ts', 'util.ts', 'code', 'src/util.ts'),
+              ('src_util_ts::helper', 'helper()', 'code', 'src/util.ts'),
+              ('src_app_ts', 'app.ts', 'code', 'src/app.ts'),
+              ('astria_core_src_lib_rs', 'lib.rs', 'code', 'astria_core/src/lib.rs'),
+              ('astria_dash_src_lib_rs', 'lib.rs', 'code', 'astria-core/src/lib.rs');
+            INSERT INTO edges (source, target, relation, confidence, source_file) VALUES
+              ('src_app_ts', 'src_util_ts', 'imports', 'EXTRACTED', 'src/app.ts');
+            ",
+        )
+        .unwrap();
+        let by_path = affected(&db, "src/util.ts", 1, None).unwrap();
+        assert_eq!(by_path.seed, "src_util_ts");
+        assert!(by_path
+            .hits
+            .iter()
+            .any(|h| h.id == "src_app_ts" && h.relation == "imports"));
+        // `_` matches any one character in LIKE; in a path it is itself, or
+        // `astria_core` also named `astria-core`.
+        let underscored = affected(&db, "astria_core/src/lib.rs", 1, None).unwrap();
+        assert_eq!(underscored.seed, "astria_core_src_lib_rs");
     }
 
     #[test]

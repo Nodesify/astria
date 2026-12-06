@@ -31,6 +31,7 @@ pub mod python_infer;
 pub mod r;
 pub mod ruby;
 pub mod rust;
+pub mod rust_infer;
 pub mod scala;
 pub mod shell;
 pub mod solidity;

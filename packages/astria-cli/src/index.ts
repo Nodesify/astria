@@ -21,6 +21,7 @@ import { treeCommand } from './commands/tree';
 import { wikiCommand } from './commands/wiki';
 import { prsCommand } from './commands/prs';
 import { addCommand } from './commands/add';
+import { scipCommand } from './commands/scip';
 import { diagnoseCommand } from './commands/diagnose';
 import { saveResultCommand, reflectCommand } from './commands/feedback';
 import { globalAddCommand, globalRemoveCommand, globalListCommand, globalPathCommand } from './commands/global';
@@ -303,6 +304,18 @@ program
   .option('--postgres <dsn>', 'Introspect a live PostgreSQL schema (requires psql on PATH) instead of fetching a URL')
   .option('--transcript <file>', 'Save a transcript (.md/.txt file, or - to read piped stdin) into .astria/transcripts/ and update the graph')
   .action(addCommand);
+
+program
+  .command('scip')
+  .description('Register a compiler index (rust-analyzer or scip-typescript) so update binds calls to their definitions')
+  .argument('[path]', 'Project root with an existing graph', '.')
+  .option('--root <dir>', 'Directory to index (default: the project root); with --import, the directory the index was made for')
+  .option('--import <file>', 'Register a SCIP index made elsewhere (e.g. in CI) instead of running an indexer')
+  .option('--download', 'Let npx fetch @sourcegraph/scip-typescript when the project has not installed it')
+  .option('--list', 'List the registered indexes instead of registering one')
+  .option('--remove <id>', 'Forget a registered index instead of registering one')
+  .option('--json', 'Emit machine-readable JSON')
+  .action(scipCommand);
 
 program
   .command('status')

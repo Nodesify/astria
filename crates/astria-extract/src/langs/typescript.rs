@@ -32,7 +32,9 @@ pub fn config() -> &'static LanguageConfig {
             "generator_function",
             "arrow_function",
         ],
-        import_types: &["import_statement", "import_declaration"],
+        // `export … from './x'` is how a barrel depends on what it
+        // re-exports; without the kind here it produced no edge at all.
+        import_types: &["import_statement", "import_declaration", "export_statement"],
         call_type: "call_expression",
         name_child: None,
         name_field: "name",
