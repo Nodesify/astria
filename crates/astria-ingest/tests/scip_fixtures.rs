@@ -145,6 +145,7 @@ fn rust_analyzer_index_binds_each_area_to_its_own_impl() {
             calls_bound: 4,
             confirmed: 1,
             conflicts: 0,
+            definitions_synthesized: 0,
         }
     );
 
@@ -193,6 +194,7 @@ fn scip_typescript_index_binds_calls_the_heuristic_leaves_open() {
             calls_bound: 2,
             confirmed: 3,
             conflicts: 0,
+            definitions_synthesized: 0,
         }
     );
 
@@ -240,6 +242,7 @@ fn a_changed_file_is_left_alone_until_it_is_indexed_again() {
             calls_bound: 4,
             confirmed: 1,
             conflicts: 0,
+            definitions_synthesized: 0,
         }
     );
 }

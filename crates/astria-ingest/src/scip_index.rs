@@ -246,6 +246,18 @@ impl ScipIndex {
         &self.names[symbol as usize]
     }
 
+    /// The name in a symbol's last descriptor, in its original case.
+    pub fn display_name(&self, symbol: u32) -> String {
+        last_name(self.symbol(symbol))
+    }
+
+    /// Whether the symbol's last descriptor is a callable (`name().`), as
+    /// opposed to a type (`name#`) or a term (`name.`). Only a callable is
+    /// worth synthesizing a node for: a call can bind to it.
+    pub fn is_callable(&self, symbol: u32) -> bool {
+        self.symbol(symbol).ends_with("().")
+    }
+
     pub fn occurrence_count(&self) -> usize {
         self.documents
             .iter()

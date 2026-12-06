@@ -4,6 +4,18 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- `astria scip`: a call the compiler resolves to a definition the AST has no
+  node for — an item a macro generated, or a helper the extractor keeps out
+  of the graph — now gets that definition node instead of staying `INFERRED`.
+  The node is created once, in the definition's file, anchored by a
+  `contains` edge, with an id in a `macrogen_` namespace no AST rule produces;
+  nothing is synthesized for a definition no call reaches. The binding
+  statistics (`astria scip --list`, `astria status`, `_meta`) gain
+  `definitionsSynthesized`. Functions a macro generated, which the AST never
+  sees, are the main case.
+
 ## [1.9.1] — 2026-12-06
 
 - Rust: a turbofish call (`serde_json::from_str::<Meta>(text)`) names the

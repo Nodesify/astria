@@ -13,11 +13,20 @@
 //! astria node, the edge is rewritten to it. Anything ambiguous or unknown
 //! keeps the heuristic result; a definition in a file that changed since
 //! indexing is left out of the map altogether.
+//!
+//! A definition the AST has no node for — an item a macro generated, or a
+//! helper the extractor keeps out of the graph — is synthesized from the
+//! index when a call binds to it: the node is created once, in the
+//! definition's file, with a `contains` edge, and its id starts with
+//! `macrogen_`. Nothing is synthesized speculatively: a definition no call
+//! reaches adds no node.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::scip_index::{path_key, OccurrenceRow, ScipDocument, ScipIndex, DEFINITION, IMPORT};
-use astria_extract::{ExtractedEdge, Extraction};
+use crate::scip_index::{
+    content_hash, path_key, OccurrenceRow, ScipDocument, ScipIndex, DEFINITION, IMPORT,
+};
+use astria_extract::{ExtractedEdge, ExtractedNode, Extraction};
 
 /// How far below a call's line the callee may sit.
 const LINE_WINDOW: u32 = 2;
@@ -48,6 +57,10 @@ pub struct BindStats {
     pub confirmed: usize,
     /// Heuristic bindings the index disagrees with. The index wins.
     pub conflicts: usize,
+    /// Callables the AST has no node for (macro-generated items, extraction
+    /// gaps) whose node was synthesized because a call bound to it.
+    #[serde(default)]
+    pub definitions_synthesized: usize,
 }
 
 /// Which edges the index may rewrite: unbound calls and heuristic bindings.
@@ -115,6 +128,56 @@ fn definition_node(extraction: &Extraction, name: &str, line: u32) -> Option<Str
     } else {
         best.map(|(_, id)| id.to_string())
     }
+}
+
+/// Create the node for a callable the AST never saw — an item a macro
+/// generated — so a resolved call has a definition to point at. The id sits
+/// in a `macrogen_` namespace no AST rule produces, and a `contains` edge
+/// anchors the node in its file.
+fn synthesize_definition(
+    index: &ScipIndex,
+    symbol: u32,
+    relative_path: &str,
+    line: u32,
+    extraction: &mut Extraction,
+) -> Option<String> {
+    let name = index.display_name(symbol);
+    if name.is_empty() {
+        return None;
+    }
+    let file_node = extraction
+        .nodes
+        .iter()
+        .find(|node| node.node_type == "file")
+        .map(|node| node.id.clone())?;
+    // The index's relative path, not the absolute one: the id survives a move.
+    let digest = &content_hash(relative_path.as_bytes())[..12];
+    let base = format!("macrogen_{digest}::{name}");
+    let mut id = base.clone();
+    let mut suffix = 2;
+    while extraction.nodes.iter().any(|node| node.id == id) {
+        id = format!("{base}__{suffix}");
+        suffix += 1;
+    }
+    extraction.nodes.push(ExtractedNode {
+        id: id.clone(),
+        label: format!("{name}()"),
+        source_file: extraction.file_path.clone(),
+        source_line: Some(line),
+        docstring: None,
+        node_type: "function".into(),
+        signature: None,
+    });
+    extraction.edges.push(ExtractedEdge {
+        source: file_node,
+        target: id.clone(),
+        relation: "contains".into(),
+        confidence: "EXTRACTED".into(),
+        confidence_score: Some(1.0),
+        source_file: extraction.file_path.clone(),
+        source_line: Some(line),
+    });
+    Some(id)
 }
 
 /// The first same-named use at or below a call's line. Occurrences are
@@ -189,6 +252,9 @@ pub fn bind(
         }
     }
     let mut target_of: HashMap<u32, String> = HashMap::new();
+    // Definitions the AST never saw, by symbol: where the index says they
+    // are. A node is created only if a call actually binds to one.
+    let mut unmapped: HashMap<u32, (usize, u32)> = HashMap::new();
     for (symbol, places) in definitions {
         let [(document, line)] = places[..] else {
             continue;
@@ -196,6 +262,8 @@ pub fn bind(
         let extraction = &extractions[extracted[document].expect("a fresh document is extracted")];
         if let Some(node) = definition_node(extraction, index.name(symbol), line) {
             target_of.insert(symbol, node);
+        } else if index.is_callable(symbol) {
+            unmapped.insert(symbol, (document, line));
         }
     }
     stats.symbols_mapped = target_of.len();
@@ -248,7 +316,7 @@ pub fn bind(
         let Some((offset, use_line)) = nearest_use(index, document, line, name) else {
             continue;
         };
-        let mut targets: HashSet<&str> = HashSet::new();
+        let mut targets: HashSet<String> = HashSet::new();
         let mut uses = 0;
         let mut mapped = 0;
         for occurrence in &document.occurrences[offset..] {
@@ -259,9 +327,35 @@ pub fn bind(
                 continue;
             }
             uses += 1;
-            if let Some(target) = target_of.get(&occurrence.symbol) {
+            let known = target_of.get(&occurrence.symbol).cloned();
+            let target = match known {
+                Some(target) => Some(target),
+                None => {
+                    unmapped.get(&occurrence.symbol).copied().and_then(
+                        |(place_document, place_line)| {
+                            let extraction_index =
+                                extracted[place_document].expect("a fresh document is extracted");
+                            let created = synthesize_definition(
+                                index,
+                                occurrence.symbol,
+                                &index.documents[place_document].relative_path,
+                                place_line,
+                                &mut extractions[extraction_index],
+                            );
+                            if let Some(id) = &created {
+                                // One node per symbol: a second use on this
+                                // line, or on a later one, reuses it.
+                                target_of.insert(occurrence.symbol, id.clone());
+                                stats.definitions_synthesized += 1;
+                            }
+                            created
+                        },
+                    )
+                }
+            };
+            if let Some(target) = target {
                 mapped += 1;
-                targets.insert(target.as_str());
+                targets.insert(target);
             }
         }
         // Every use of the name on that line has to be one known definition.
@@ -807,5 +901,75 @@ impl Other {
                 .any(|(target, _, score)| target == &function && *score == Some(BOUND_SCORE)),
             "{returned:?}"
         );
+    }
+
+    #[test]
+    fn a_macro_generated_definition_gets_a_node_when_a_call_binds_to_it() {
+        // The call site is in the AST, the definition is not: the compiler
+        // generated it from a macro body. The index names it, so the call has
+        // a definition to bind to — the node is synthesized once.
+        let (dir, mut extractions) = project(&[
+            (
+                "src/lib.rs",
+                "mod generated;\n\nfn run() -> u32 {\n    let widget = make_widget();\n    widget.measure()\n}\n",
+            ),
+            (
+                "src/generated.rs",
+                "macro_rules! impl_widget {\n    () => {\n        impl Widget {\n            pub fn measure(&self) -> u32 { 1 }\n        }\n    };\n}\n\npub struct Widget;\nimpl_widget!();\n",
+            ),
+        ]);
+        let index = built_index(
+            dir.path(),
+            vec![
+                (
+                    "src/lib.rs",
+                    vec![reference(5, &rust("generated/Widget#measure()."))],
+                ),
+                (
+                    "src/generated.rs",
+                    vec![definition(4, &rust("generated/Widget#measure()."))],
+                ),
+            ],
+        );
+        let stats = bind(&index, &mut extractions, &disk_hashes());
+        assert_eq!(stats.definitions_synthesized, 1, "{stats:?}");
+        assert_eq!(stats.calls_bound, 1, "{stats:?}");
+        assert_eq!(
+            stats.symbols_mapped, 0,
+            "the AST had no node to map: {stats:?}"
+        );
+
+        let lib = &extractions[0];
+        let run = node_at(lib, "run()", 3);
+        let measure = calls_from(lib, &run, 5);
+        assert_eq!(measure.len(), 1, "{measure:?}");
+        let (target, confidence, score) = &measure[0];
+        assert!(target.starts_with("macrogen_"), "{target}");
+        assert_eq!(
+            (confidence.as_str(), *score),
+            ("RESOLVED", Some(BOUND_SCORE))
+        );
+
+        // The node lives in the definition's file, anchored by `contains`.
+        let generated = &extractions[1];
+        let node = generated
+            .nodes
+            .iter()
+            .find(|node| &node.id == target)
+            .unwrap_or_else(|| panic!("no synthesized node {target}"));
+        assert_eq!(
+            (node.label.as_str(), node.node_type.as_str()),
+            ("measure()", "function")
+        );
+        assert_eq!(node.source_line, Some(4));
+        assert!(generated.edges.iter().any(|edge| {
+            edge.relation == "contains" && &edge.target == target && edge.confidence == "EXTRACTED"
+        }));
+
+        // A second pass finds the node it made and adds nothing.
+        let snapshot = generated.nodes.len();
+        let again = bind(&index, &mut extractions, &disk_hashes());
+        assert_eq!(again.definitions_synthesized, 0, "{again:?}");
+        assert_eq!(extractions[1].nodes.len(), snapshot);
     }
 }

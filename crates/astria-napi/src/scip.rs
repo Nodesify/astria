@@ -165,14 +165,23 @@ impl Stage {
             let current = |path: &Path| std::fs::read(path).ok().map(|bytes| content_hash(&bytes));
             let stats = scip_bind::bind(&index, extractions, &current);
             if stats.documents_used > 0 {
+                let synthesized = if stats.definitions_synthesized > 0 {
+                    format!(
+                        ", synthesized {} definition(s) the AST had no node for",
+                        stats.definitions_synthesized
+                    )
+                } else {
+                    String::new()
+                };
                 eprintln!(
                     "[astria] scip: {} {} bound {} call(s) to their definitions, corrected {} \
-                     heuristic binding(s), {} file(s) changed since indexing",
+                     heuristic binding(s), {} file(s) changed since indexing{}",
                     index.tool,
                     index.version,
                     stats.calls_bound,
                     stats.conflicts,
-                    stats.stale_documents
+                    stats.stale_documents,
+                    synthesized
                 );
             }
             bindings.insert(registered.id.clone(), stats);

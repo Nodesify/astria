@@ -28,6 +28,8 @@ A node also carries a `label`, a `node_type`, source location (`source_file` + `
 | `mcp_server` / `mcp_command` / `mcp_package` / `env_var` | MCP config ingest | Servers declared in `.mcp.json`, `mcp_servers.json`, `claude_desktop_config.json` (env **names** only, never values) |
 | `concept` / `entity` / `code` | LLM semantic enrichment | Concept nodes produced from docs/papers/images when an LLM backend is configured (see [Semantic enrichment](../guides/semantic-enrichment)) |
 
+A registered compiler index (`astria scip`) may add a `function` node for a callable the AST cannot represent — a macro-generated item, or a helper the extractor keeps out of the graph. The node is created only when a call resolves to that definition: its id starts with `macrogen_`, its `source_file`/`source_line` are the definition occurrence, and a `contains` edge anchors it in its file. A definition no call reaches adds no node.
+
 ## Relations
 
 | Relation | Meaning | Provenance |

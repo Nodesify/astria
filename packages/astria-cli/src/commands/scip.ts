@@ -48,8 +48,11 @@ export async function scipCommand(path: string, opts: {
         console.log(`${index.id}  ${index.tool} ${index.version}  ${where}`);
         console.log(`  ${index.documents} document(s), ${index.occurrences} occurrences, indexed ${age(index.indexedAt)}${stale}`);
         if (index.binding) {
+          const synthesized = index.binding.definitionsSynthesized > 0
+            ? `, ${index.binding.definitionsSynthesized} definition(s) synthesized`
+            : '';
           console.log(`  Last build: ${index.binding.callsBound} call(s) bound to their definitions, ` +
-            `${index.binding.confirmed} confirmed, ${index.binding.conflicts} corrected`);
+            `${index.binding.confirmed} confirmed, ${index.binding.conflicts} corrected${synthesized}`);
         }
       }
       if (indexes.some((index) => index.stale > 0)) {
