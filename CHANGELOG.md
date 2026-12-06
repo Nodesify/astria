@@ -4,7 +4,7 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.9.0] — 2026-12-06
 
 - New command `astria scip`, a compiler-precision layer for call edges. A
   `calls` edge the name heuristic cannot place points at a stub named after
@@ -1017,3 +1017,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.7.3]: https://github.com/Nodesify/astria/compare/v1.7.2...v1.7.3
 
 [1.8.0]: https://github.com/Nodesify/astria/compare/v1.7.3...v1.8.0
+
+[1.9.0]: https://github.com/Nodesify/astria/compare/v1.8.0...v1.9.0
