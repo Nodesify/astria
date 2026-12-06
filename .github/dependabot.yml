@@ -10,6 +10,14 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    groups:
+      # CodeQL refuses a workflow that mixes versions across init, autobuild
+      # and analyze ("All steps in a workflow that use github/codeql-action
+      # must use the same version"), so the three sub-actions move together
+      # or not at all. A grouped PR is the only shape that can pass CI.
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
   # npm workspaces: root lockfile governs the CLI and viewer; the website
   # has its own. PRs run through the same CI (audit, build, tests).
   - package-ecosystem: npm
