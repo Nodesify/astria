@@ -64,7 +64,14 @@ pub fn generate_report(db: &Connection, analysis: &AnalysisResult) -> astria_cor
         report.push_str(&format!(" | **Modularity:** {q:.3}"));
     }
     report.push_str("\n\n");
-    if let Some(version) = metadata(db, "pipeline_version")? {
+    // The installed CLI version is the tool users see "astria" as; the Rust
+    // pipeline version is only a fallback for internal callers that never
+    // reported one.
+    let build_version = match metadata(db, "astria_version")? {
+        Some(v) => Some(v),
+        None => metadata(db, "pipeline_version")?,
+    };
+    if let Some(version) = build_version {
         report.push_str(&format!("_Built by astria v{}._\n\n", escape(&version)));
     }
     report.push_str("Start with Production Code for implementation and change impact. Documentation and Tests, Benchmarks and Examples provide separate context. File ranks count connected, located nodes; unresolved stubs and references are excluded.\n\n");
@@ -393,5 +400,35 @@ mod tests {
         };
         let report = generate_report(&db, &analysis).unwrap();
         assert!(report.contains("**Nodes:** 0"));
+    }
+
+    fn empty_analysis() -> AnalysisResult {
+        AnalysisResult {
+            god_nodes: vec![],
+            surprising_connections: vec![],
+            suggested_questions: vec![],
+        }
+    }
+
+    #[test]
+    fn generate_report_prefers_astria_version() {
+        let db = open_db_in_memory().unwrap();
+        db.execute_batch(
+            "INSERT INTO _meta (key, value) VALUES ('pipeline_version', '1.0.0');
+             INSERT INTO _meta (key, value) VALUES ('astria_version', '1.9.1');",
+        )
+        .unwrap();
+        let report = generate_report(&db, &empty_analysis()).unwrap();
+        assert!(report.contains("_Built by astria v1.9.1._"));
+        assert!(!report.contains("v1.0.0"));
+    }
+
+    #[test]
+    fn generate_report_falls_back_to_pipeline_version() {
+        let db = open_db_in_memory().unwrap();
+        db.execute_batch("INSERT INTO _meta (key, value) VALUES ('pipeline_version', '2.3.4');")
+            .unwrap();
+        let report = generate_report(&db, &empty_analysis()).unwrap();
+        assert!(report.contains("_Built by astria v2.3.4._"));
     }
 }
