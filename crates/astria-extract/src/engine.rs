@@ -1073,6 +1073,52 @@ mod tests {
     }
 
     #[test]
+    fn rust_turbofish_calls_bind_to_the_called_function() {
+        // `from_str::<Meta>(text)` parses as a generic_function: the type
+        // argument is not part of the callee's name. Before this, the last
+        // path segment was the type argument, so the call bound to `Meta`.
+        let dir = rust_workspace();
+        let (file, first) = rust_statements(
+            dir.path(),
+            "crates/app/src/inner/deep.rs",
+            &[],
+            &[
+                "serde_json::from_str::<u32>(\"\")",
+                "serde_json::from_str::<crate::util::Helper>(\"\")",
+                "serde_json::from_str(\"\")",
+            ],
+        );
+        let results = rust_extract(dir.path());
+        for offset in 0..3 {
+            let edges: Vec<&ExtractedEdge> = results
+                .iter()
+                .find(|e| e.file_path == file)
+                .unwrap()
+                .edges
+                .iter()
+                .filter(|e| e.relation == "calls" && e.source_line == Some((first + offset) as u32))
+                .collect();
+            assert!(
+                edges.iter().any(|e| e.target == "serde_json::from_str"),
+                "statement {} should call from_str: {:?}",
+                offset + 1,
+                edges.iter().map(|e| e.target.as_str()).collect::<Vec<_>>()
+            );
+            // The turbofish must not leave a call to the type argument
+            // behind; the only other edge on the line is the receiver-scoped
+            // `unwrap()` on the result.
+            assert!(
+                edges.iter().all(|e| {
+                    e.target == "serde_json::from_str" || e.target.starts_with("receiver::")
+                }),
+                "statement {} gained a non-receiver target: {:?}",
+                offset + 1,
+                edges.iter().map(|e| e.target.as_str()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn rust_reexports_lead_calls_to_the_defining_file() {
         let dir = rust_workspace();
         let (deep, first) = rust_statements(
