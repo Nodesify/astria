@@ -1384,6 +1384,15 @@ fn extract_callee_name(call_node: &Node, source: &[u8]) -> Option<String> {
         return Some(node_text(&method, source).to_string());
     }
     if let Some(function) = call_node.child_by_field_name("function") {
+        // A turbofish — `serde_json::from_str::<Meta>(text)` — parses as a
+        // generic_function whose own `function` field is the callee; the
+        // type arguments are not part of its name. Read through it, or the
+        // last path segment is `<Meta>` and the call binds to `Meta`.
+        if function.kind() == "generic_function" {
+            if let Some(inner) = function.child_by_field_name("function") {
+                return Some(node_text(&inner, source).to_string());
+            }
+        }
         return Some(node_text(&function, source).to_string());
     }
     let mut cursor = call_node.walk();

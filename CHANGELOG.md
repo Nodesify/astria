@@ -4,6 +4,20 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- Rust: a turbofish call (`serde_json::from_str::<Meta>(text)`) names the
+  function it calls, not its type argument. The type arguments were read as
+  the callee's last path segment, so the call was recorded as a call to
+  `Meta` — and a registered compiler index then resolved that edge to the
+  struct definition. The extraction cache version is now v21, so the first
+  build after upgrading re-extracts every Rust file once.
+- CI: Dependabot's three `github/codeql-action` updates arrived as separate
+  PRs, and each moved only one of `init`, `autobuild` and `analyze`; CodeQL
+  refuses a workflow that mixes versions across those steps, so none could
+  pass. All three are now bumped together (4.39.5) and a Dependabot group
+  keeps them in one PR.
+
 ## [1.9.0] — 2026-12-06
 
 - New command `astria scip`, a compiler-precision layer for call edges. A

@@ -44,7 +44,9 @@ pub mod writer_lock;
 /// imports are import edges; Rust `use` declarations keep every leaf of their
 /// path, and qualified Rust paths (`crate::`, `self::`, `super::`, crate
 /// names, `pub use` re-exports) bind through the module layout.
-pub const EXTRACTION_HASH_VERSION: &str = "v20";
+/// v21: a Rust turbofish (`f::<T>(…)`) names the function it calls, not its
+/// type argument, as the callee.
+pub const EXTRACTION_HASH_VERSION: &str = "v21";
 
 /// Reads `ASTRIA_<name>`. Empty values count as unset. There is no legacy
 /// spelling fallback: pre-1.0 configurations rebuild with current names.
