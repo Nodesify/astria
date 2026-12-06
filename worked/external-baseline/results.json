@@ -30,7 +30,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:18:48.340Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/click",
+        "corpus_root": "bench-work/external/click",
         "golden_set": "click.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 250,
@@ -129,7 +129,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:18:50.027Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/click",
+        "corpus_root": "bench-work/external/click",
         "golden_set": "click.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 250,
@@ -228,7 +228,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:18:52.067Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/click",
+        "corpus_root": "bench-work/external/click",
         "golden_set": "click.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 500,
@@ -327,7 +327,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:18:54.181Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/click",
+        "corpus_root": "bench-work/external/click",
         "golden_set": "click.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 500,
@@ -426,7 +426,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:15:06.968Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/click",
+        "corpus_root": "bench-work/external/click",
         "golden_set": "click.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 1000,
@@ -525,7 +525,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:15:08.937Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/click",
+        "corpus_root": "bench-work/external/click",
         "golden_set": "click.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 1000,
@@ -624,7 +624,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:15:10.944Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/click",
+        "corpus_root": "bench-work/external/click",
         "golden_set": "click.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 4000,
@@ -723,7 +723,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:15:12.922Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/click",
+        "corpus_root": "bench-work/external/click",
         "golden_set": "click.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 4000,
@@ -822,7 +822,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:18:56.565Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/express",
+        "corpus_root": "bench-work/external/express",
         "golden_set": "express.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 250,
@@ -904,7 +904,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:18:58.299Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/express",
+        "corpus_root": "bench-work/external/express",
         "golden_set": "express.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 250,
@@ -986,7 +986,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:19:01.271Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/express",
+        "corpus_root": "bench-work/external/express",
         "golden_set": "express.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 500,
@@ -1068,7 +1068,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:19:03.097Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/express",
+        "corpus_root": "bench-work/external/express",
         "golden_set": "express.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 500,
@@ -1150,7 +1150,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:15:41.213Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/express",
+        "corpus_root": "bench-work/external/express",
         "golden_set": "express.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 1000,
@@ -1232,7 +1232,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:15:42.349Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/express",
+        "corpus_root": "bench-work/external/express",
         "golden_set": "express.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 1000,
@@ -1314,7 +1314,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:15:43.920Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/express",
+        "corpus_root": "bench-work/external/express",
         "golden_set": "express.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 4000,
@@ -1396,7 +1396,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:15:45.045Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/express",
+        "corpus_root": "bench-work/external/express",
         "golden_set": "express.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 4000,
@@ -1478,7 +1478,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:19:05.964Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/ripgrep",
+        "corpus_root": "bench-work/external/ripgrep",
         "golden_set": "ripgrep.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 250,
@@ -1577,7 +1577,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:19:07.106Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/ripgrep",
+        "corpus_root": "bench-work/external/ripgrep",
         "golden_set": "ripgrep.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 250,
@@ -1676,7 +1676,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:19:09.046Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/ripgrep",
+        "corpus_root": "bench-work/external/ripgrep",
         "golden_set": "ripgrep.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 500,
@@ -1775,7 +1775,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:19:10.095Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/ripgrep",
+        "corpus_root": "bench-work/external/ripgrep",
         "golden_set": "ripgrep.jsonl",
         "cli": "packages/astria-cli/dist/index.js",
         "query_budget": 500,
@@ -1874,7 +1874,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:16:13.091Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/ripgrep",
+        "corpus_root": "bench-work/external/ripgrep",
         "golden_set": "ripgrep.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 1000,
@@ -1973,7 +1973,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:16:14.571Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/ripgrep",
+        "corpus_root": "bench-work/external/ripgrep",
         "golden_set": "ripgrep.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 1000,
@@ -2072,7 +2072,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:16:16.537Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/ripgrep",
+        "corpus_root": "bench-work/external/ripgrep",
         "golden_set": "ripgrep.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 4000,
@@ -2171,7 +2171,7 @@
           "platform": "win32"
         },
         "generated_at": "2026-09-29T16:16:17.755Z",
-        "corpus_root": "C:/Nodesify/nodesify-graphify/bench-work/external/ripgrep",
+        "corpus_root": "bench-work/external/ripgrep",
         "golden_set": "ripgrep.jsonl",
         "cli": "C:\\Nodesify\\nodesify-graphify\\packages\\astria-cli\\dist\\index.js",
         "query_budget": 4000,

@@ -291,7 +291,8 @@ async function main() {
     context_policy: 'all methods clipped to the same exact token budget, keeping only complete lines',
     provenance: { cli_version:version, harness_commit:git(repoRoot,'rev-parse','HEAD'), source_build_commit: cli.endsWith('.js') ? git(path.dirname(path.resolve(cli)),'rev-parse','HEAD') : null, native_artifact_sha256: nativeArtifact && existsSync(nativeArtifact) ? createHash('sha256').update(readFileSync(nativeArtifact)).digest('hex') : null, cli_entrypoint_sha256: existsSync(cli) ? createHash('sha256').update(readFileSync(cli)).digest('hex') : null, source_dirty: Boolean(git(repoRoot,'status','--porcelain')), corpus_commit:git(opts.root,'rev-parse','HEAD'), corpus_files:treeFiles.length, golden_sha256:createHash('sha256').update(readFileSync(opts.golden)).digest('hex'), node:process.version, platform:process.platform },
     generated_at: new Date().toISOString(),
-    corpus_root: norm(opts.root),
+    // A committed snapshot must not carry the runner's checkout path.
+    corpus_root: '.',
     golden_set: path.basename(opts.golden),
     cli,
     query_budget: Number(opts.budget),

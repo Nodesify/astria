@@ -3,9 +3,9 @@
   "output": "C:/eval/results/astria-task-evaluation-001",
   "timeout_seconds": 1800,
   "agent": {
-    "command": ["node", "C:/Nodesify/nodesify-graphify/scripts/bench/tasks/codex-adapter.mjs"],
+    "command": ["node", "<repo>/scripts/bench/tasks/codex-adapter.mjs"],
     "model": "gpt-6.1-sol",
-    "settings": {"codex_binary": "codex.exe", "reasoning_effort": "high", "network": false, "sandbox": "workspace-write", "astria_cli": "C:/Nodesify/nodesify-graphify/packages/astria-cli/dist/index.js"}
+    "settings": {"codex_binary": "codex.exe", "reasoning_effort": "high", "network": false, "sandbox": "workspace-write", "astria_cli": "<repo>/packages/astria-cli/dist/index.js"}
   },
   "tasks": [
     {
