@@ -4,7 +4,7 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.9.1] — 2026-12-06
 
 - Rust: a turbofish call (`serde_json::from_str::<Meta>(text)`) names the
   function it calls, not its type argument. The type arguments were read as
@@ -17,6 +17,8 @@ this file is the per-version summary.
   refuses a workflow that mixes versions across those steps, so none could
   pass. All three are now bumped together (4.39.5) and a Dependabot group
   keeps them in one PR.
+- Docs site: the `minimatch` override moves from 11.0.9 to 11.0.10 past a
+  cache-key advisory, so `npm audit` on the website is clean again.
 
 ## [1.9.0] — 2026-12-06
 
@@ -1033,3 +1035,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.8.0]: https://github.com/Nodesify/astria/compare/v1.7.3...v1.8.0
 
 [1.9.0]: https://github.com/Nodesify/astria/compare/v1.8.0...v1.9.0
+
+[1.9.1]: https://github.com/Nodesify/astria/compare/v1.9.0...v1.9.1
