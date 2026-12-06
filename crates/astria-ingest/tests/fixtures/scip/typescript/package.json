@@ -1,0 +1,6 @@
+{
+  "name": "scip-fixture",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sample package for the SCIP index beside it."
+}

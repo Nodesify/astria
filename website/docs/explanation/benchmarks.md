@@ -9,9 +9,28 @@ import BenchmarkSnapshot from '@site/src/components/BenchmarkSnapshot';
 
 # Benchmarks and evidence
 
-For the latest source validation, see [retrieval validation](./retrieval-validation.md) — latest paired run October 16, 2026: the release candidate vs Graphify 0.9.69, ten suites, astria winning or tying all ten — including symbol diagnostics and performance tradeoffs.
+For the latest source validation, see [retrieval validation](./retrieval-validation.md) — latest paired run December 6, 2026: the 1.8.0 development tree vs Graphify 0.9.119, ten suites, astria winning or tying all ten — including symbol diagnostics and performance tradeoffs.
 
 The tables below are historical measurements with the methodology and limitations recorded here. This page collects the canonical numbers (v0.8.0), the methodology behind them, and a head-to-head against the Python Graphify project that inspired it.
+
+## Validation after the 1.8.0 review (6 December 2026)
+
+The review of 1.8.0 recommended five fixes; all were implemented and measured
+on one Windows workstation. Complete data with reproduction commands lives
+in `RESULTS-2026-12-06.md` in the repository; the headlines:
+
+| Measurement | Result |
+|---|---|
+| Cold build, this repository's graph | **57 s → 8 s**; the cluster stage alone 42.4 s → 1.0 s on an identical graph |
+| Cold build, 47,800-node Vue monorepo | **170–185 s → 80–91 s**; the cluster stage alone 81.5 s → 2.1 s |
+| Paired retrieval vs Graphify **0.9.119**, 10 non-reserved suites | astria **wins or ties all 10** on file recall@5 (6 wins, 4 ties); definition recall@5 18 of 28 vs 5 of 28; 0 over-budget responses vs Graphify over on 88 of 128 |
+| Build time in the paired run | astria faster on every corpus (self 7.5 s vs 20.2 s); in October Graphify was faster on 7 of 8 conditions |
+| Qualified Rust calls left unbound, this repository | workspace-rooted **537 → 69**; the rest have no definition node or sit in `#[path]` modules |
+
+Single observations throughout, as in every section of this page: each cold
+build cell is one observation, repeated across two to five runs per variant
+in both orders; each retrieval cell is one observation, and the external
+sets are small.
 
 ## Release-candidate validation (16 October 2026)
 

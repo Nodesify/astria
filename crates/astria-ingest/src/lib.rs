@@ -5,6 +5,10 @@
 
 pub mod postgres;
 pub mod scip;
+pub mod scip_bind;
+pub mod scip_index;
+pub mod scip_run;
+pub mod scip_store;
 
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};

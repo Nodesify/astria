@@ -1,0 +1,3 @@
+# Indexes are protobuf: byte-exact through every checkout, whatever the
+# platform does to line endings.
+*.scip -text

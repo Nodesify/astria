@@ -330,14 +330,6 @@ pub fn cluster_with(
     // alone cannot express.
     let previous_named = read_previous_named_communities(db)?;
 
-    // Write communities back to SQLite
-    for (i, id) in node_ids.iter().enumerate() {
-        db.execute(
-            "UPDATE nodes SET community = ?1 WHERE id = ?2",
-            rusqlite::params![labels[i] as i64, id],
-        )?;
-    }
-
     let mut communities: HashMap<u32, usize> = HashMap::new();
     for &label in &labels {
         *communities.entry(label).or_insert(0) += 1;
@@ -419,9 +411,21 @@ pub fn cluster_with(
     }
     let preserved = assign_stable_labels(&previous_named, &new_members);
 
-    db.execute("DELETE FROM communities", [])?;
+    // One transaction for the whole write-back. Node memberships, community
+    // rows and the modularity marker all describe the same partition:
+    // committed statement by statement, a failure half-way left readers on a
+    // mix of the new partition and the old rows, and every autocommitted
+    // statement paid its own WAL sync.
+    let tx = db.unchecked_transaction()?;
     {
-        let mut stmt = db.prepare(
+        let mut stmt = tx.prepare("UPDATE nodes SET community = ?1 WHERE id = ?2")?;
+        for (i, id) in node_ids.iter().enumerate() {
+            stmt.execute(rusqlite::params![labels[i] as i64, id])?;
+        }
+    }
+    tx.execute("DELETE FROM communities", [])?;
+    {
+        let mut stmt = tx.prepare(
             "INSERT OR REPLACE INTO communities (id, label, summary, label_source, cohesion, size, member_hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?;
@@ -458,10 +462,11 @@ pub fn cluster_with(
             ])?;
         }
     }
-    db.execute(
+    tx.execute(
         "INSERT OR REPLACE INTO _meta (key, value) VALUES ('last_modularity', ?1)",
         rusqlite::params![format!("{modularity:.6}")],
     )?;
+    tx.commit()?;
 
     // The DB is the single source of truth for labels: re-read so the
     // returned map reflects preserved LLM names, not just the fresh
@@ -774,6 +779,72 @@ mod tests {
         let db = open_db_in_memory().unwrap();
         let result = cluster(&db).unwrap();
         assert_eq!(result.communities.len(), 0);
+    }
+
+    /// What the cluster stage publishes: node memberships and community rows.
+    type Partition = (Vec<(String, i64)>, Vec<(i64, String)>);
+
+    fn published(db: &Connection) -> Partition {
+        let memberships = db
+            .prepare("SELECT id, community FROM nodes ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let communities = db
+            .prepare("SELECT id, label FROM communities ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        (memberships, communities)
+    }
+
+    #[test]
+    fn failed_write_back_leaves_previous_communities_intact() {
+        let db = open_db_in_memory().unwrap();
+        seed_graph(&db);
+        cluster(&db).unwrap();
+        // The partition a reader saw before this run. Sentinel memberships
+        // make any surviving write visible: a re-cluster always assigns
+        // 0..k-1.
+        db.execute_batch(
+            "UPDATE nodes SET community = 99;
+             INSERT INTO communities (id, label, size) VALUES (99, 'previous', 4);",
+        )
+        .unwrap();
+        let before = published(&db);
+        // Fail once every node membership has been written and the old
+        // community rows deleted.
+        db.execute_batch(
+            "CREATE TEMP TRIGGER fail_community_insert
+             BEFORE INSERT ON communities
+             BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;",
+        )
+        .unwrap();
+
+        let failed = cluster(&db);
+
+        let err = failed.expect_err("the injected failure must surface");
+        assert!(err.to_string().contains("injected write failure"), "{err}");
+        db.execute_batch("DROP TRIGGER fail_community_insert")
+            .unwrap();
+        assert_eq!(
+            published(&db),
+            before,
+            "a failed write-back must leave the previous partition untouched"
+        );
+
+        // The rollback must leave the connection usable, not stuck in the
+        // aborted transaction: the next run publishes normally.
+        cluster(&db).unwrap();
+        let (memberships, _) = published(&db);
+        assert!(
+            memberships.iter().all(|(_, community)| *community == 0),
+            "a retry after a failed write-back must publish the new partition: {memberships:?}"
+        );
     }
 
     #[test]

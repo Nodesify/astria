@@ -484,6 +484,168 @@ pub fn ingest_postgres(root: String, dsn: String) -> napi::Result<IngestCountsJs
     })
 }
 
+/// What `astria scip` registers: an index it makes, or one made elsewhere.
+#[napi(object, use_nullable = true)]
+pub struct ScipRegisterJs {
+    /// Directory to index, inside the project; the project root when omitted.
+    pub root: Option<String>,
+    /// Register the SCIP file at this path instead of running an indexer.
+    pub import: Option<String>,
+    /// Let npx fetch `@sourcegraph/scip-typescript` when the project has
+    /// not installed it.
+    pub download: Option<bool>,
+}
+
+#[napi(object, use_nullable = true)]
+pub struct ScipIndexJs {
+    /// What `astria scip --remove` takes.
+    pub id: String,
+    pub tool: String,
+    pub version: String,
+    /// Directory the documents are relative to, relative to the project
+    /// root while inside it.
+    pub root: String,
+    pub documents: i64,
+    pub occurrences: i64,
+    /// Unix time of registration.
+    pub indexed_at: f64,
+    /// Seconds the indexer took; importing a file takes none.
+    pub seconds: f64,
+    /// The index this one replaced, when there was one.
+    pub replaced: Option<String>,
+}
+
+/// Register a compiler index for a project. The next `astria update` binds
+/// call edges with it; nothing changes until then.
+#[napi]
+pub fn scip_index(root: String, options: Option<ScipRegisterJs>) -> napi::Result<ScipIndexJs> {
+    let project = scip::project(&root).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let astria_dir = project.join(".astria");
+    if !astria_dir.exists() {
+        return Err(napi::Error::from_reason(format!(
+            "No graph found at {} — run `astria run <path>` first",
+            astria_dir.display()
+        )));
+    }
+    let _writer = astria_core::writer_lock::WriterLock::acquire(&project)
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let options = options.unwrap_or(ScipRegisterJs {
+        root: None,
+        import: None,
+        download: None,
+    });
+    let inside = |value: &str| {
+        scip::within(&project, value).map_err(|e| napi::Error::from_reason(e.to_string()))
+    };
+    let request = match options.import {
+        Some(file) => scip::Request::Import {
+            file: inside(&file)?,
+            // Documents name files by a path relative to the index root. A
+            // project registers an index to bind *its own* graph, so the
+            // project root is the base unless --root names a subdirectory the
+            // index was made for — an index built in CI carries the build
+            // machine's path, which must not win over the local checkout.
+            dir: Some(match &options.root {
+                Some(dir) => inside(dir)?,
+                None => project.clone(),
+            }),
+        },
+        None => scip::Request::Generate {
+            dir: match &options.root {
+                Some(dir) => inside(dir)?,
+                None => project.clone(),
+            },
+            download: options.download.unwrap_or(false),
+        },
+    };
+    let registration = scip::register(&project, &astria_dir, request)
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(ScipIndexJs {
+        id: registration.id,
+        tool: registration.tool,
+        version: registration.version,
+        root: registration.root,
+        documents: registration.documents as i64,
+        occurrences: registration.occurrences as i64,
+        indexed_at: registration.indexed_at as f64,
+        seconds: registration.seconds as f64,
+        replaced: registration.replaced,
+    })
+}
+
+#[napi(object)]
+pub struct ScipBindingJs {
+    pub documents_used: i64,
+    pub stale_documents: i64,
+    pub symbols_mapped: i64,
+    pub calls_bound: i64,
+    pub confirmed: i64,
+    pub conflicts: i64,
+}
+
+#[napi(object, use_nullable = true)]
+pub struct ScipStatusJs {
+    pub id: String,
+    pub tool: String,
+    pub version: String,
+    pub root: String,
+    pub indexed_at: f64,
+    pub documents: i64,
+    pub occurrences: i64,
+    /// Documents whose file changed or vanished since registration.
+    pub stale: i64,
+    /// What the last build bound through this index, when it was used.
+    pub binding: Option<ScipBindingJs>,
+}
+
+/// The compiler indexes registered for a project.
+#[napi]
+pub fn scip_list(root: String) -> napi::Result<Vec<ScipStatusJs>> {
+    let project = scip::project(&root).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let db =
+        pipeline::load_graph_db(&project).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let listed = scip::status(&project, &project.join(".astria"), &db)
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(listed
+        .into_iter()
+        .map(|status| ScipStatusJs {
+            id: status.id,
+            tool: status.tool,
+            version: status.version,
+            root: status.root,
+            indexed_at: status.indexed_at as f64,
+            documents: status.documents as i64,
+            occurrences: status.occurrences as i64,
+            stale: status.stale as i64,
+            binding: status.binding.map(|stats| ScipBindingJs {
+                documents_used: stats.documents_used as i64,
+                stale_documents: stats.stale_documents as i64,
+                symbols_mapped: stats.symbols_mapped as i64,
+                calls_bound: stats.calls_bound as i64,
+                confirmed: stats.confirmed as i64,
+                conflicts: stats.conflicts as i64,
+            }),
+        })
+        .collect())
+}
+
+/// Forget a registered index. The next `astria update` republishes the
+/// graph without it.
+#[napi]
+pub fn scip_remove(root: String, id: String) -> napi::Result<bool> {
+    let project = scip::project(&root).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let astria_dir = project.join(".astria");
+    if !astria_dir.exists() {
+        return Err(napi::Error::from_reason(format!(
+            "No graph found at {} — run `astria run <path>` first",
+            astria_dir.display()
+        )));
+    }
+    let _writer = astria_core::writer_lock::WriterLock::acquire(&project)
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    scip::remove(&astria_dir, &id).map_err(|e| napi::Error::from_reason(e.to_string()))
+}
+
 fn publish_import(db: &rusqlite::Connection, directory: &Path) -> napi::Result<()> {
     let analysis =
         astria_analyze::analyze(db).map_err(|e| napi::Error::from_reason(e.to_string()))?;
@@ -501,6 +663,7 @@ pub mod merge;
 use astria_bolt::neo4j_push;
 pub mod pipeline;
 pub mod query;
+mod scip;
 pub use astria_analyze::risk;
 
 use napi_derive::napi;

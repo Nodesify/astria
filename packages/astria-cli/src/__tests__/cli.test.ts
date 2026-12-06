@@ -42,7 +42,7 @@ const expectedCommands: Set<string> = new Set([
   'diff', 'digest', 'doctor', 'explain', 'export', 'global', 'god-nodes', 'health',
   'history', 'hook', 'hook-guard', 'install', 'map', 'mcp', 'merge',
   'merge-driver', 'merge-gate', 'neighbors', 'path', 'prs', 'query',
-  'reflect', 'risk', 'run', 'save-result', 'stats', 'status', 'tree',
+  'reflect', 'risk', 'run', 'save-result', 'scip', 'stats', 'status', 'tree',
   'uninstall', 'update', 'watch', 'wiki',
 ]);
 const actualCommands = new Set(program.commands.map((c: Command) => c.name()));
@@ -124,6 +124,9 @@ for (const [name, pinned] of Object.entries(optDeps)) {
 
 for (const opt of ['--author', '--contributor', '--graph']) {
   assert(optsOf('add').includes(opt), `add should have ${opt}`);
+}
+for (const opt of ['--root', '--import', '--download', '--list', '--remove', '--json']) {
+  assert(optsOf('scip').includes(opt), `scip should have ${opt}`);
 }
 for (const opt of ['--max-children', '--out', '--graph']) {
   assert(optsOf('tree').includes(opt), `tree should have ${opt}`);

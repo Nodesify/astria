@@ -101,15 +101,22 @@ pub fn normalize_stub_loci(db: &Connection) -> Result<usize> {
 }
 
 pub fn link_cross_layer(db: &Connection) -> Result<CrossLayerStats> {
-    let stub_loci_cleared = normalize_stub_loci(db)?;
+    // One transaction for the whole rewrite. The passes replace every
+    // cross-layer edge from the current graph: committed statement by
+    // statement, a pass failing half-way left the graph without the bridges
+    // the previous run had built, and every inserted edge paid its own WAL
+    // sync.
+    let tx = db.unchecked_transaction()?;
+    let stub_loci_cleared = normalize_stub_loci(&tx)?;
     // The passes own this context wholesale: replace, never accumulate.
-    db.execute("DELETE FROM edges WHERE context = 'crosslayer'", [])?;
+    tx.execute("DELETE FROM edges WHERE context = 'crosslayer'", [])?;
     let stats = CrossLayerStats {
-        ffi_bindings: link_napi_ffi(db)?,
-        entry_points: link_entry_points(db)?,
-        doc_refs: link_doc_package_refs(db)?,
+        ffi_bindings: link_napi_ffi(&tx)?,
+        entry_points: link_entry_points(&tx)?,
+        doc_refs: link_doc_package_refs(&tx)?,
         stub_loci_cleared,
     };
+    tx.commit()?;
     Ok(stats)
 }
 
@@ -292,6 +299,33 @@ fn link_entry_points(db: &Connection) -> Result<usize> {
     packages.sort();
     packages.dedup();
 
+    // One pass over the file-level nodes, indexed by directory segment and
+    // entry convention. This replaces a LIKE scan of the whole nodes table
+    // per package and convention — about a thousand scans and several
+    // seconds on a mid-size workspace.
+    let mut entries: HashMap<(String, usize), Vec<String>> = HashMap::new();
+    {
+        let mut stmt = db.prepare(
+            "SELECT id, source_file FROM nodes WHERE id NOT LIKE '%::%' AND file_type != 'stub'",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, source_file) = row?;
+            let segments: Vec<&str> = source_file.split('/').collect();
+            // The directory needs a path in front of it: `%/dir/suffix` never
+            // matched a bare relative `dir/suffix`.
+            for position in 1..segments.len().saturating_sub(1) {
+                let suffix = segments[position + 1..].join("/");
+                if let Some(rank) = ENTRY_SUFFIXES.iter().position(|s| *s == suffix) {
+                    entries
+                        .entry((segments[position].to_string(), rank))
+                        .or_default()
+                        .push(id.clone());
+                }
+            }
+        }
+    }
+
     let mut added = 0;
     for (pkg_id, label) in packages {
         // npm scoped names and paths have no directory of their own.
@@ -299,27 +333,37 @@ fn link_entry_points(db: &Connection) -> Result<usize> {
             continue;
         }
         let dir = normalize_id(&label);
-        for suffix in ENTRY_SUFFIXES {
-            let pattern = format!("%/{dir}/{suffix}");
-            let mut stmt = db.prepare(
-                "SELECT id FROM nodes WHERE source_file LIKE ?1 AND id NOT LIKE '%::%' AND file_type != 'stub'
-                 ORDER BY id LIMIT 2",
-            )?;
-            let rows: Vec<String> = {
-                let mapped =
-                    stmt.query_map(rusqlite::params![pattern], |r| r.get::<_, String>(0))?;
-                mapped.filter_map(|r| r.ok()).collect()
-            };
-            if rows.len() == 1 {
-                insert_edge(db, &pkg_id, &rows[0], "entry_point", 0.9, &pkg_id, Some(1))?;
+        for rank in 0..ENTRY_SUFFIXES.len() {
+            let matched: Vec<&String> = entries
+                .iter()
+                .filter(|((segment, convention), _)| {
+                    *convention == rank && segment_matches(segment, &dir)
+                })
+                .flat_map(|(_, ids)| ids)
+                .collect();
+            if let [only] = matched.as_slice() {
+                insert_edge(db, &pkg_id, only, "entry_point", 0.9, &pkg_id, Some(1))?;
                 added += 1;
             }
-            if !rows.is_empty() {
+            if !matched.is_empty() {
                 break;
             }
         }
     }
     Ok(added)
+}
+
+/// Does a directory segment satisfy a package's normalized name the way the
+/// former SQL `LIKE` lookup did? [`normalize_id`] folds every punctuation run
+/// to `_`, and LIKE reads `_` as "any single character" — which is exactly how
+/// the hyphenated crate `astria-mcp` finds its `astria-mcp/` directory. ASCII
+/// letters ignore case, as they do in LIKE.
+fn segment_matches(segment: &str, pattern: &str) -> bool {
+    segment.chars().count() == pattern.chars().count()
+        && segment
+            .chars()
+            .zip(pattern.chars())
+            .all(|(actual, expected)| expected == '_' || actual.eq_ignore_ascii_case(&expected))
 }
 
 /// Docs → packages: a document that names a package as a whole token
@@ -595,6 +639,145 @@ mod tests {
 
         let stats = link_cross_layer(&db).unwrap();
         assert_eq!(stats.entry_points, 0);
+    }
+
+    #[test]
+    fn hyphenated_package_name_matches_its_directory() {
+        // `normalize_id` folds `astria-mcp` to `astria_mcp`, and the lookup
+        // reads `_` as "any single character" (SQLite LIKE semantics) — the
+        // convention that lets a hyphenated crate find crates/astria-mcp/.
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("crates/astria-mcp/src/lib.rs");
+        write(&entry, "pub fn serve() {}\n");
+        let db = db();
+        node(
+            &db,
+            "pkg_astria_mcp",
+            "astria-mcp",
+            "package",
+            "/x/Cargo.toml",
+        );
+        node(
+            &db,
+            "crates_astria_mcp_src_lib",
+            "lib.rs",
+            "code",
+            &normalize(&entry),
+        );
+
+        let stats = link_cross_layer(&db).unwrap();
+        assert_eq!(stats.entry_points, 1);
+    }
+
+    #[test]
+    fn two_files_claiming_one_entry_path_link_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("x/demo/src/lib.rs");
+        let b = dir.path().join("y/demo/src/lib.rs");
+        write(&a, "pub fn a() {}\n");
+        write(&b, "pub fn b() {}\n");
+        let db = db();
+        node(&db, "pkg_demo", "demo", "package", "/x/Cargo.toml");
+        node(&db, "demo_a", "lib.rs", "code", &normalize(&a));
+        node(&db, "demo_b", "lib.rs", "code", &normalize(&b));
+
+        let stats = link_cross_layer(&db).unwrap();
+        assert_eq!(
+            stats.entry_points, 0,
+            "an ambiguous entry path must not link"
+        );
+    }
+
+    #[test]
+    fn first_entry_convention_in_order_wins() {
+        // A package with both src/lib.rs and src/main.rs links the first
+        // convention in ENTRY_SUFFIXES only.
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("crates/demo/src/lib.rs");
+        let main = dir.path().join("crates/demo/src/main.rs");
+        write(&lib, "pub fn serve() {}\n");
+        write(&main, "fn main() {}\n");
+        let db = db();
+        node(&db, "pkg_demo", "demo", "package", "/x/Cargo.toml");
+        node(
+            &db,
+            "crates_demo_src_lib",
+            "lib.rs",
+            "code",
+            &normalize(&lib),
+        );
+        node(
+            &db,
+            "crates_demo_src_main",
+            "main.rs",
+            "code",
+            &normalize(&main),
+        );
+
+        let stats = link_cross_layer(&db).unwrap();
+        assert_eq!(stats.entry_points, 1);
+        let targets: Vec<String> = db
+            .prepare("SELECT target FROM edges WHERE relation = 'entry_point'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(targets, ["crates_demo_src_lib"]);
+    }
+
+    #[test]
+    fn failed_pass_keeps_the_previous_crosslayer_edges() {
+        let dir = tempfile::tempdir().unwrap();
+        let md = dir.path().join("docs/a.md");
+        write(&md, "mentions astria-mcp.\n");
+        let db = db();
+        node(&db, "docs_a", "a.md", "document", &normalize(&md));
+        node(
+            &db,
+            "pkg_astria_mcp",
+            "astria-mcp",
+            "package",
+            "/x/Cargo.toml",
+        );
+        assert_eq!(link_cross_layer(&db).unwrap().doc_refs, 1);
+
+        // The next run would drop that reference (the doc no longer names
+        // the package) and must then fail while linking entry points.
+        write(&md, "no packages here.\n");
+        node(&db, "pkg_demo", "demo", "package", "/x/Cargo.toml");
+        let entry = dir.path().join("crates/demo/src/lib.rs");
+        write(&entry, "pub fn serve() {}\n");
+        node(
+            &db,
+            "crates_demo_src_lib",
+            "lib.rs",
+            "code",
+            &normalize(&entry),
+        );
+        db.execute_batch(
+            "CREATE TEMP TRIGGER fail_entry_point
+             BEFORE INSERT ON edges WHEN NEW.relation = 'entry_point'
+             BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;",
+        )
+        .unwrap();
+
+        let failed = link_cross_layer(&db);
+
+        let err = failed.expect_err("the injected failure must surface");
+        assert!(err.to_string().contains("injected write failure"), "{err}");
+        db.execute_batch("DROP TRIGGER fail_entry_point").unwrap();
+        let surviving: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM edges WHERE context = 'crosslayer'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            surviving, 1,
+            "a failed pass must leave the previous cross-layer edges in place"
+        );
     }
 
     #[test]

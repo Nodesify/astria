@@ -1,12 +1,74 @@
 ---
-title: Retrieval validation (September–October 2026)
+title: Retrieval validation (September–December 2026)
 description: Paired local retrieval measurements, symbol preservation and performance tradeoffs.
 sidebar_position: 3
 ---
 
-# Retrieval validation (September–October 2026)
+# Retrieval validation (September–December 2026)
 
-Latest paired run: **October 16, 2026 — astria release candidate (post-1.2.0 develop) vs Graphify 0.9.69** (first section below); the October 6 run against Graphify 0.9.77 follows. The September 27 run compared the 1.0.6 tree at `cbe8364` (chunked document retrieval, cross-conversation ranking, chunk overlap, introspection commands) against Graphify v0.9.69 pinned to `4139885a1212956cf69a76946fbde0d181ab85e9`. The September 30 targeted-search baseline section below ran separately on CLI 1.0.7 from `b0a9c2e`. Machine in both paired runs: Windows, Ryzen AI 9 HX 370, Node 24, Python 3.12.12. Each tool receives fresh archives of the same pinned corpora. Structural extraction only, no LLMs or embeddings, BFS depth 2, exact shared `o200k_base` counting and identical complete-line clipping for scoring. Raw budget overruns are counted before clipping. Each condition has one observation including process startup; timing differences are not statistically established.
+Latest paired run: **December 6, 2026 — astria 1.8.0 development tree vs Graphify 0.9.119** (first section below). The October 16 run against Graphify 0.9.69 and the October 6 run against Graphify 0.9.77 follow. The September 27 run compared the 1.0.6 tree at `cbe8364` (chunked document retrieval, cross-conversation ranking, chunk overlap, introspection commands) against Graphify v0.9.69 pinned to `4139885a1212956cf69a76946fbde0d181ab85e9`. The September 30 targeted-search baseline section below ran separately on CLI 1.0.7 from `b0a9c2e`. Machine in every paired run: Windows, Ryzen AI 9 HX 370, Node 24, Python 3.12.12. Each tool receives fresh archives of the same pinned corpora. Structural extraction only, no LLMs or embeddings, BFS depth 2, exact shared `o200k_base` counting and identical complete-line clipping for scoring. Raw budget overruns are counted before clipping. Each condition has one observation including process startup; timing differences are not statistically established.
+
+## Paired run: 1.8.0 development tree vs Graphify 0.9.119 (December 6)
+
+Re-measurement after the fixes that followed the 1.8.0 review (qualified
+Rust paths, NodeNext imports, barrel re-exports, transactional cluster and
+cross-layer writes) against the newest upstream release, Graphify v0.9.119
+(2026-11-24), pinned to
+`ba33a181f88b6ff675699decf4878566af851ab3` and installed editable in its own
+environment. Upstream's `v1.0.0` tag is older — April 2026, on a separate
+line — so 0.9.119 is the latest release by date. Protocol unchanged from
+October: the same frozen corpora and goldens, structural extraction only,
+exact shared `o200k_base` counting, one observation per condition. Ten
+non-reserved suites; the reserved splits remain unmeasured. Full numbers:
+`RESULTS-2026-12-06.md` in the repository.
+
+File recall@5 / MRR at the 4,000-token budget (file recall@5 is the same at
+1,000):
+
+| Corpus / split | Questions | astria | Graphify |
+|---|---:|---:|---:|
+| Astria self (frozen v1) | 35 | **72.9% / 0.565** | 60.0% / 0.455 |
+| Click (frozen v1) | 3 | 100% / **1.000** | 100% / 0.667 |
+| Click heldout v1 | 2 | **100.0% / 0.417** | 50.0% / 0.500 |
+| Click heldout v2 | 5 | **80.0% / 0.800** | 60.0% / 0.625 |
+| Express (frozen v1) | 2 | 100% / **1.000** | 100% / 0.625 |
+| Express heldout v1 | 2 | **100.0% / 0.667** | 50.0% / 0.500 |
+| Express heldout v2 | 5 | **100.0% / 0.700** | 80.0% / 0.600 |
+| ripgrep (frozen v1) | 3 | 100% / 0.778 | 100% / **0.833** |
+| ripgrep heldout v1 | 3 | **100.0% / 0.833** | 33.3% / 0.422 |
+| ripgrep heldout v2 | 4 | 75.0% / **0.563** | 75.0% / 0.438 |
+
+astria wins or ties **all ten suites** on file recall@5 — six wins, four
+ties — as in every earlier paired measurement. Definition recall@5 (the
+exact declaration inside the top five): astria **18 of 28** grounded
+definitions, Graphify 5 of 28. Graphify 0.9.119 returns definitions where
+0.9.69 returned none (both on Express, one each on two held-out suites).
+Budget compliance: **astria 0 over-budget responses in 128**; Graphify 88 of
+128 raw responses over — 52 at the 1,000-token budget, on all ten suites,
+and 36 at 4,000, on seven — with self-suite answers averaging 8,185 raw
+tokens against the 4,000 requested. One Graphify query found no matching
+node (`how are PDFs processed`, at both budgets) and counts as a miss. Mean
+query latency with process startup: astria 0.67 s, Graphify 0.55 s.
+
+Extraction and build (single observation each): astria's graph is denser on
+every corpus — self 21,316 nodes / 34,573 edges vs 4,511 / 9,753; Click
+4,344 / 5,907 vs 1,955 / 3,924; Express 7,315 / 11,891 vs 630 / 1,031;
+ripgrep 11,366 / 17,685 vs 4,190 / 8,984 — and astria now builds faster on
+every corpus: self 7.5 s vs 20.2 s, Click 1.3–1.5 s vs 3.6–4.6 s, Express
+3.5–3.7 s vs 4.0–6.5 s, ripgrep 2.6–2.9 s vs 4.2–5.2 s. In October Graphify
+built faster on 7 of 8 conditions. The difference is astria's clustering
+write-back, which had been 42 of the 57 seconds of a cold build of the
+current tree and is now one transaction. Symbol preservation stays at 100%
+of extraction-cache IDs on every corpus (3,073 self, 1,348 Click, 3,263
+Express, 3,164 ripgrep), with no ID shared by definitions at distinct
+locations.
+
+Honest reading: astria's scores replicate the October 16 run on every suite
+except the self suite's MRR (0.548 → 0.565). Graphify 0.9.119 reads 60.0%
+file recall@5 on the self suite, where 0.9.69 read 55.7%, and is unchanged
+on the nine external suites. The external sets are small — two to five
+questions each — and every cell is one observation, so this replicates the
+ordering without establishing general superiority.
 
 ## Paired run: release candidate vs Graphify 0.9.69 (October 16)
 

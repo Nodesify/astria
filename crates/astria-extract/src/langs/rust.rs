@@ -171,3 +171,292 @@ pub(crate) fn is_rust_test_function(node: Node<'_>, source: &[u8]) -> bool {
     }
     false
 }
+
+// ---------------------------------------------------------------------------
+// `use` declarations
+// ---------------------------------------------------------------------------
+
+/// One name a `use` declaration brings into scope: the path it names and the
+/// alias it is bound to, if any. A glob is the path plus `::*`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UseLeaf {
+    pub path: String,
+    pub alias: Option<String>,
+}
+
+/// Every leaf of a `use` tree. `use a::{b, c::d as e};` names `a::b` and
+/// `a::c::d` (as `e`), `use a::{self}` names `a` itself, and `use a::*` is
+/// the glob over `a`. Keeping only the first segment — as the generic import
+/// extractor does — lost which module and item a path names, which is what
+/// cross-file resolution needs. Empty for text that is not a well-formed
+/// declaration; callers fall back to the first segment then.
+pub(crate) fn use_leaves(text: &str) -> Vec<UseLeaf> {
+    let Some(tokens) = tokens(text) else {
+        return Vec::new();
+    };
+    // Visibility (`pub`, `pub(crate)`, `pub(in path)`) precedes the keyword.
+    let Some(start) = tokens
+        .iter()
+        .position(|token| matches!(token, Token::Ident(word) if word == "use"))
+    else {
+        return Vec::new();
+    };
+    let mut parser = UseTreeParser {
+        tokens: &tokens[start + 1..],
+        position: 0,
+    };
+    let mut leaves = Vec::new();
+    // A well-formed declaration consumes every token up to its `;`.
+    let complete = parser.tree("", &mut leaves) && parser.position == parser.tokens.len();
+    if complete {
+        leaves
+    } else {
+        Vec::new()
+    }
+}
+
+/// The tokens of a use tree, up to its `;`. `None` for text holding anything
+/// a use tree cannot (a string, a macro invocation, ...).
+fn tokens(text: &str) -> Option<Vec<Token>> {
+    let mut tokens = Vec::new();
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start();
+        match rest.as_bytes().first().copied() {
+            None | Some(b';') => return Some(tokens),
+            Some(b':') if rest.starts_with("::") => {
+                tokens.push(Token::ColonColon);
+                rest = &rest[2..];
+            }
+            Some(b'{') => {
+                tokens.push(Token::LBrace);
+                rest = &rest[1..];
+            }
+            Some(b'}') => {
+                tokens.push(Token::RBrace);
+                rest = &rest[1..];
+            }
+            Some(b',') => {
+                tokens.push(Token::Comma);
+                rest = &rest[1..];
+            }
+            Some(b'*') => {
+                tokens.push(Token::Star);
+                rest = &rest[1..];
+            }
+            Some(b'(') => {
+                tokens.push(Token::LParen);
+                rest = &rest[1..];
+            }
+            Some(b')') => {
+                tokens.push(Token::RParen);
+                rest = &rest[1..];
+            }
+            Some(b'/') if rest.starts_with("//") => {
+                rest = rest.split_once('\n').map_or("", |(_, after)| after);
+            }
+            Some(b'/') if rest.starts_with("/*") => {
+                let end = rest[2..].find("*/")?;
+                rest = &rest[end + 2..];
+            }
+            _ => {
+                // Raw identifiers name ordinary items: `r#type` is `type`.
+                let start = if rest.starts_with("r#") { 2 } else { 0 };
+                let word: usize = rest[start..]
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .map(char::len_utf8)
+                    .sum();
+                if word == 0 {
+                    return None;
+                }
+                tokens.push(Token::Ident(rest[start..start + word].to_string()));
+                rest = &rest[start + word..];
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Ident(String),
+    ColonColon,
+    LBrace,
+    RBrace,
+    Comma,
+    Star,
+    LParen,
+    RParen,
+}
+
+/// Recursive descent over the use-tree grammar:
+/// `tree ::= path (:: tree | :: { tree, ... } | :: *)? (as name)?`.
+struct UseTreeParser<'t> {
+    tokens: &'t [Token],
+    position: usize,
+}
+
+impl UseTreeParser<'_> {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.position)
+    }
+
+    fn take(&mut self, token: &Token) -> bool {
+        match self.peek() == Some(token) {
+            true => {
+                self.position += 1;
+                true
+            }
+            false => false,
+        }
+    }
+
+    fn ident(&mut self) -> Option<String> {
+        let Token::Ident(word) = self.tokens.get(self.position)? else {
+            return None;
+        };
+        self.position += 1;
+        Some(word.clone())
+    }
+
+    /// Parse the tree continuing the path `prefix` (empty, or ending in `::`).
+    /// Returns false when the tokens do not form a use tree.
+    fn tree(&mut self, prefix: &str, leaves: &mut Vec<UseLeaf>) -> bool {
+        let Some(name) = self.ident() else {
+            return self.glob(prefix, leaves);
+        };
+        // `a::{self}` names `a` itself.
+        let path = match name.as_str() {
+            "self" if !prefix.is_empty() => prefix.trim_end_matches("::").to_string(),
+            _ => format!("{prefix}{name}"),
+        };
+        if self.take(&Token::ColonColon) {
+            if self.take(&Token::LBrace) {
+                let inner = format!("{path}::");
+                return self.list(&inner, leaves) && self.take(&Token::RBrace);
+            }
+            if self.peek() == Some(&Token::Star) {
+                return self.glob(&format!("{path}::"), leaves);
+            }
+            return self.tree(&format!("{path}::"), leaves);
+        }
+        let aliased = matches!(self.peek(), Some(Token::Ident(word)) if word == "as");
+        let alias = if aliased {
+            self.position += 1;
+            match self.ident() {
+                Some(alias) => Some(alias),
+                None => return false,
+            }
+        } else {
+            None
+        };
+        // A leaf ends its tree: nothing, a comma or the closing brace follows.
+        if !matches!(self.peek(), None | Some(Token::Comma) | Some(Token::RBrace)) {
+            return false;
+        }
+        leaves.push(UseLeaf { path, alias });
+        true
+    }
+
+    /// A glob over the path `prefix` names: `prefix*`.
+    fn glob(&mut self, prefix: &str, leaves: &mut Vec<UseLeaf>) -> bool {
+        if prefix.is_empty() || !self.take(&Token::Star) {
+            return false;
+        }
+        leaves.push(UseLeaf {
+            path: format!("{prefix}*"),
+            alias: None,
+        });
+        true
+    }
+
+    /// `{ tree, tree, ... }`, each continuing the path `prefix`.
+    fn list(&mut self, prefix: &str, leaves: &mut Vec<UseLeaf>) -> bool {
+        loop {
+            if self.peek() == Some(&Token::RBrace) {
+                return true;
+            }
+            if !self.tree(prefix, leaves) {
+                return false;
+            }
+            if !self.take(&Token::Comma) {
+                return self.peek() == Some(&Token::RBrace);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod use_tests {
+    use super::use_leaves;
+
+    fn leaves(text: &str) -> Vec<(String, Option<String>)> {
+        use_leaves(text)
+            .into_iter()
+            .map(|leaf| (leaf.path, leaf.alias))
+            .collect()
+    }
+
+    fn leaf(path: &str) -> (String, Option<String>) {
+        (path.to_string(), None)
+    }
+
+    #[test]
+    fn single_paths_keep_their_whole_path() {
+        assert_eq!(leaves("use std::io::Write;"), vec![leaf("std::io::Write")]);
+        assert_eq!(
+            leaves("pub use crate::langs::config::missing_language;"),
+            vec![leaf("crate::langs::config::missing_language")]
+        );
+        assert_eq!(leaves("use super::*;"), vec![leaf("super::*")]);
+    }
+
+    #[test]
+    fn braces_list_every_leaf() {
+        assert_eq!(
+            leaves("pub use db::{open_db, open_db_in_memory};"),
+            vec![leaf("db::open_db"), leaf("db::open_db_in_memory")]
+        );
+        assert_eq!(leaves("pub use types::*;"), vec![leaf("types::*")]);
+        // `self` names the module the list continues.
+        assert_eq!(
+            leaves("use crate::langs::{self, config};"),
+            vec![leaf("crate::langs"), leaf("crate::langs::config")]
+        );
+        assert_eq!(leaves("use std::collections{};"), Vec::new());
+    }
+
+    #[test]
+    fn nested_braces_and_aliases_keep_their_full_path() {
+        assert_eq!(
+            leaves("use crate::a::{b::{x, y as z}, w as v, self as s};"),
+            vec![
+                leaf("crate::a::b::x"),
+                ("crate::a::b::y".to_string(), Some("z".to_string())),
+                ("crate::a::w".to_string(), Some("v".to_string())),
+                ("crate::a".to_string(), Some("s".to_string())),
+            ]
+        );
+    }
+
+    #[test]
+    fn visibility_whitespace_and_comments_are_tolerated() {
+        assert_eq!(
+            leaves("pub(crate) use a::b as c;"),
+            vec![("a::b".to_string(), Some("c".to_string()))]
+        );
+        assert_eq!(leaves("pub(in crate::outer) use a::b;"), vec![leaf("a::b")]);
+        assert_eq!(
+            leaves("use std::{\n    io,   // reads\n    fs,\n};"),
+            vec![leaf("std::io"), leaf("std::fs")]
+        );
+        assert_eq!(leaves("use r#type::r#fn;"), vec![leaf("type::fn")]);
+    }
+
+    #[test]
+    fn text_that_is_not_a_use_tree_yields_nothing() {
+        assert_eq!(leaves("use \"literal\";"), Vec::new());
+        assert_eq!(leaves("fn not_a_use() {}"), Vec::new());
+        assert_eq!(leaves("use a::{b,;"), Vec::new());
+    }
+}

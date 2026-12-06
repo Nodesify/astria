@@ -6,6 +6,34 @@ this file is the per-version summary.
 
 ## [Unreleased]
 
+- New command `astria scip`, a compiler-precision layer for call edges. A
+  `calls` edge the name heuristic cannot place points at a stub named after
+  the method, so every `x.foo()` of every type shares one target and
+  `astria affected` cannot tell the callers of one `foo` from another's.
+  `astria scip <path>` runs the project's own indexer — `rust-analyzer scip`
+  for a Cargo project, `scip-typescript` for a project with a
+  `tsconfig.json` — and registers the index; the next `astria update`
+  rewrites each such call to the definition the index names, as `RESOLVED`
+  at score 0.9 against the name heuristic's 0.85, so a compiler-named target
+  outranks a same-named guess. Binding is per document: one file edited
+  since indexing falls back to its name-derived edges alone, while every
+  other file in the same index stays bound, and `[scip] auto = true` in
+  `.astria.toml` indexes changed documents again during `update`. Indices
+  live in `.astria/scip/`; `--import <file>` registers one made elsewhere
+  (e.g. in CI) against the project root, `--list` shows what each one bound,
+  `--remove <id>` unregisters it and the next update republishes without it.
+  On ripgrep, where the graph holds 12,989 calls, the share bound to a
+  definition rose from 24.2% to 50.7%: 3,446 calls bound, 2,827 name
+  bindings confirmed by the compiler, and 14 that the heuristic had bound to
+  the wrong target corrected. On this repository 330 calls bound, 4,611
+  were confirmed and none were wrong; the 11.3 MB index takes 44 s to make
+  and the binding pass 126 ms of an 11 s build. Calls into std and external
+  crates stay `INFERRED` — the index names only the project's own
+  definitions. A project that never registers an index pays one directory
+  listing and one `_meta` read per build and its graph is unchanged;
+  `astria add --scip`, which files external symbols as their own nodes, is
+  untouched. `astria status` now lists each registered index with its tool,
+  age, stale-document count and what the last build bound through it.
 - CI: a job that GitHub cancels before a runner picks it up, as happens to
   macOS runners at capacity, is re-run without anyone asking. Each time CI
   finishes, the `Re-run CI cancelled for runner capacity` workflow runs
@@ -29,6 +57,85 @@ this file is the per-version summary.
   the checkout, so until now the Windows binaries embedded a CRLF bundle and
   exported HTML that differed from the export of every other platform inside
   the viewer script.
+- Build: a cold build is several times faster on large graphs. Clustering
+  wrote each node's community membership as a statement and a transaction of
+  its own — on this repository's graph 42 of the 57 seconds of a cold build,
+  and on a 47,800-node Vue monorepo 82 of about 175. Membership is now
+  written back in one transaction. Measured on identical cold inputs, one
+  observation per cell: this repository 57 s → 8 s, the Vue monorepo
+  170–185 s → 80–91 s; the cluster stage alone, timed on identical graphs,
+  42.4 s → 1.0 s and 81.5 s → 2.1 s. A warm `update` is unchanged.
+- Cross-layer linking: the pass rewrites its edges in one transaction and
+  finds a package's entry points in one pass over the file nodes. Until now
+  every inserted edge was committed on its own, so a pass failing half-way
+  left the graph without the bridges the previous run had built, and each
+  entry point was looked up with a `LIKE` scan of the whole node table per
+  package and convention — about a thousand scans and several seconds on a
+  mid-size workspace.
+- Rust: a qualified path binds to what it names. `crate::a::b::f()`,
+  `astria_core::a::b::f()`, `self::f()` and `super::f()` were resolved, when
+  they were, by the bare function name alone — the module part of the path
+  was ignored, so a function that shares its name with another bound to
+  nothing. Paths are now followed through the module layout — `a/b.rs` or
+  `a/b/mod.rs` for module `a::b`, Cargo manifests for crate names, `pub use`
+  re-exports on to the defining file — and bind only when exactly one
+  definition answers. A `use` declaration keeps every leaf of its path
+  (`use a::{b, c::d}` imports `a::b` and `a::c::d`; until now a `use` was
+  recorded under its first path segment, and a `pub use` under the words
+  `pub use`), so `use astria_core::db` is an import of
+  `crates/astria-core/src/db.rs`, not of a stub named `astria_core`. On this
+  repository the calls rooted in the workspace that stay unbound went from
+  537 to 69; the rest name enum-variant constructions and macro-defined
+  functions, which have no definition node, or sit in modules attached with
+  `#[path = …]`, which the layout does not follow. Measuring the first
+  version on this repository found three things it got wrong, each now fixed
+  with a test: a file directly under `src/` took itself for its crate root;
+  a module and a same-named item re-exported beside it (`mod repo_map; pub
+  use repo_map::repo_map;`) were confused; and a `use` written inside an
+  inline `mod tests { … }` was read as a re-export, which left
+  `pipeline::run_pipeline()` unbound and bound `super::run_pipeline()`
+  inside the tests to the crate root's function of that name. A Rust file
+  with a `use` is now parsed a second time to learn which `use`s are in
+  scope where.
+- TypeScript: a relative import written with a `.js` or `.jsx` extension, as
+  a project under `NodeNext` writes them (`import { helper } from
+  './util.js'`), binds to the TypeScript file it is compiled from —
+  `util.ts`, `util.tsx` or `util.d.ts`. Until now it bound to nothing, since
+  no `.js` file is in the repository.
+- JavaScript and TypeScript: a barrel's re-export (`export { helper } from
+  './util'`) and a side-effect import (`import './setup.css'`) are import
+  edges like any other; until now neither produced an edge. The module of
+  `import … from 'm'` is read after the `from` keyword as a whole word:
+  until now the first `from` substring won, so `import { fromEvent, fromPairs
+  } from 'rxjs'` was recorded as an import of a module named after the words
+  that followed.
+- `astria affected <file>`: a file path is a usable seed. A path matched the
+  file's own node together with every symbol defined in it and was rejected
+  as ambiguous, so the command only ever worked on a file with nothing in
+  it. It now seeds the file's node, and the result starts from the file's
+  own edges. A `_` in the path is no longer a wildcard either: it matched any
+  one character, so `astria_core/src/lib.rs` also named
+  `astria-core/src/lib.rs`.
+- The extraction cache version is now v20. The first build after upgrading
+  re-extracts every file once.
+- Tests: `astria affected` is checked against a text search on a fixture
+  project — every caller a search for the symbol's name finds must appear in
+  the result — so a caller that drops out of the graph fails `npm test`.
+  Three kinds of caller are known to be missing and are listed in the test:
+  a Go function called through its package name (`pkg.Name()`), a CommonJS
+  member call through `require` (`mod.name()`), and a Python module imported
+  with `from pkg import mod` and called as `mod.name()`.
+- Benchmarks: the paired retrieval comparison is re-run against Graphify
+  0.9.119, the newest upstream release (`ba33a181`, 2026-11-24), and the
+  validation page now leads with it instead of the October run against
+  0.9.69. astria scores what it did on October 16 on every suite: it wins or
+  ties all ten on file recall@5, with 18 of 28 grounded definitions inside
+  the top five against Graphify's 5 of 28, and 0 over-budget responses in
+  128 against Graphify's 88. Graphify reads 60.0% on the self suite, where
+  0.9.69 read 55.7% (astria 72.9%), and is unchanged on the nine external
+  suites. With the clustering fix astria also builds faster than Graphify on
+  every corpus of the run; in October Graphify was faster on 7 of 8
+  conditions. The full numbers are in `RESULTS-2026-12-06.md`.
 
 ## [1.8.0] — 2026-12-04
 

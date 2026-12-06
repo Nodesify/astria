@@ -283,6 +283,56 @@ export interface IngestResultJs {
   graphUpdated: boolean;
 }
 
+/** What `astria scip` registers: an index it makes, or one made elsewhere. */
+export interface ScipRegisterJs {
+  /** Directory to index, inside the project; the project root when omitted. */
+  root?: string | null;
+  /** Register the SCIP file at this path instead of running an indexer. */
+  import?: string | null;
+  /** Let npx fetch `@sourcegraph/scip-typescript` when the project has not installed it. */
+  download?: boolean | null;
+}
+
+export interface ScipIndexJs {
+  /** What `astria scip --remove` takes. */
+  id: string;
+  tool: string;
+  version: string;
+  /** Directory the documents are relative to, relative to the project root while inside it. */
+  root: string;
+  documents: number;
+  occurrences: number;
+  /** Unix time of registration. */
+  indexedAt: number;
+  /** Seconds the indexer took; importing a file takes none. */
+  seconds: number;
+  /** The index this one replaced, when there was one. */
+  replaced: string | null;
+}
+
+export interface ScipBindingJs {
+  documentsUsed: number;
+  staleDocuments: number;
+  symbolsMapped: number;
+  callsBound: number;
+  confirmed: number;
+  conflicts: number;
+}
+
+export interface ScipStatusJs {
+  id: string;
+  tool: string;
+  version: string;
+  root: string;
+  indexedAt: number;
+  documents: number;
+  occurrences: number;
+  /** Documents whose file changed or vanished since registration. */
+  stale: number;
+  /** What the last build bound through this index, when it was used. */
+  binding: ScipBindingJs | null;
+}
+
 export interface SemanticCandidateJs {
   nodeId: string;
   cosine: number;
@@ -328,6 +378,9 @@ export function globalList(): Array<GlobalListEntryJs>;
 export function globalPath(source: string, target: string): string | null;
 export function ingestScip(root: string, scipPath: string): IngestCountsJs;
 export function ingestPostgres(root: string, dsn: string): IngestCountsJs;
+export function scipIndex(root: string, options?: ScipRegisterJs | null): ScipIndexJs;
+export function scipList(root: string): Array<ScipStatusJs>;
+export function scipRemove(root: string, id: string): boolean;
 export function runPipeline(
   root: string,
   noDedup?: boolean,

@@ -1,0 +1,12 @@
+# Sample crate for the SCIP index beside it. Its own workspace, so the one at
+# the repository root does not claim it; `index.scip` is what
+# `rust-analyzer scip . --output index.scip` made of `src/`.
+[workspace]
+
+[package]
+name = "scip-fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]

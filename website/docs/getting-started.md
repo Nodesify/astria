@@ -35,11 +35,18 @@ that the answer is correct. Relationship confidence describes a separate fact:
 `RESOLVED` is name-derived binding; `INFERRED` requires additional source review.
 An absent relationship does not establish that no runtime dependency exists.
 
-For compiler-backed precision, generate a SCIP index using your language's
-indexer, then run `astria add --scip <index-file>`. Run `astria status` after
-source changes: stale compiler indexes require regeneration and reimport;
-structural updates alone cannot restore compiler evidence. JSON status includes
-`recommendations` for automation. See the CLI reference for graph selection.
+For compiler-backed precision, run `astria scip .` — it indexes a Cargo
+project with `rust-analyzer scip` and a project with a `tsconfig.json` with
+`scip-typescript` — then `astria update .`: receiver-method calls bind to the
+definition the compiler names instead of a same-named stub, as `RESOLVED` at
+score 0.9. An index made in CI is registered with
+`astria scip --import <index-file>`, and `[scip] auto = true` in
+`.astria.toml` indexes changed documents again during `update`. Run
+`astria status` after source changes: it lists every registered index with
+its stale-document count, and JSON status includes `recommendations` for
+automation. `astria add --scip <index-file>` is the separate path that files
+an index's external symbols as nodes of their own. See the CLI reference for
+graph selection.
 
 ## Build your first graph
 

@@ -332,7 +332,49 @@ fn module_candidates<'a>(
     } else {
         module.to_string()
     };
-    modules.get(&key).cloned().unwrap_or_default()
+    let mut mapped = modules.get(&key).cloned().unwrap_or_default();
+    if mapped.is_empty() {
+        mapped = typescript_sources(&key, modules, caller);
+    }
+    mapped
+}
+
+/// A compiled JavaScript extension and the authored TypeScript files
+/// TypeScript substitutes for it under moduleResolution `node16`/`nodenext`
+/// (`./util.js` is `util.ts`), limited to the extensions extraction reads.
+const TYPESCRIPT_SOURCES_FOR: &[(&str, &[&str])] = &[
+    (".js", &[".ts", ".tsx", ".d.ts"]),
+    (".jsx", &[".tsx", ".d.ts"]),
+];
+
+/// The authored TypeScript files a module key ending in a compiled JavaScript
+/// extension names. Every sibling in the corpus is returned: callers require
+/// a unique module, so two candidates stay unresolved.
+fn typescript_sources<'a>(
+    key: &str,
+    modules: &HashMap<String, Vec<&'a Extraction>>,
+    caller: &Extraction,
+) -> Vec<&'a Extraction> {
+    if language_family(&caller.language) != "JavaScript" {
+        return Vec::new();
+    }
+    let Some((stem, sources)) = TYPESCRIPT_SOURCES_FOR
+        .iter()
+        .find_map(|(compiled, sources)| Some((key.strip_suffix(compiled)?, *sources)))
+    else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for source in sources {
+        found.extend(
+            modules
+                .get(&format!("{stem}{source}"))
+                .into_iter()
+                .flatten()
+                .copied(),
+        );
+    }
+    found
 }
 
 fn unique_candidate<'a>(
@@ -431,6 +473,130 @@ format();
             "alias import must resolve to the authored file: {:?}",
             import_targets.iter().map(|e| &e.target).collect::<Vec<_>>()
         );
+    }
+
+    /// A temporary TypeScript project holding `files` as (relative path, text).
+    fn ts_project(
+        files: &[(impl AsRef<std::path::Path>, &str)],
+    ) -> (tempfile::TempDir, Vec<PathBuf>) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = files
+            .iter()
+            .map(|(relative, text)| {
+                let path = dir.path().join(relative);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, text).unwrap();
+                path
+            })
+            .collect();
+        (dir, paths)
+    }
+
+    /// Extract `files` under `root` and resolve references with no project
+    /// metadata, as a plain source tree would be.
+    fn resolved(files: &[PathBuf], root: &std::path::Path) -> Vec<Extraction> {
+        let mut results =
+            crate::extract(files, root, &astria_core::db::open_db_in_memory().unwrap()).unwrap();
+        resolve_cross_file_references(&mut results);
+        results
+    }
+
+    /// The file-level node of an extraction.
+    fn file_node_of(result: &Extraction) -> &ExtractedNode {
+        result
+            .nodes
+            .iter()
+            .find(|node| node.node_type == "file")
+            .unwrap()
+    }
+
+    /// The single `imports` edge extracted for `file`.
+    fn import_edge_of<'a>(results: &'a [Extraction], file: &std::path::Path) -> &'a ExtractedEdge {
+        let mut imports = results
+            .iter()
+            .find(|e| e.file_path == file)
+            .unwrap()
+            .edges
+            .iter()
+            .filter(|e| e.relation == "imports");
+        let only = imports.next().unwrap();
+        assert!(imports.next().is_none(), "expected exactly one import");
+        only
+    }
+
+    #[test]
+    fn nodenext_specifier_binds_to_its_typescript_source() {
+        // Under moduleResolution node16/nodenext a TypeScript file imports
+        // the extension its output will have: './util.js' names util.ts.
+        for (specifier, source) in [
+            ("../util.js", "util.ts"),
+            ("../types.js", "types.d.ts"),
+            ("../widget.jsx", "widget.tsx"),
+        ] {
+            let (dir, paths) = ts_project(&[
+                (
+                    &PathBuf::from(format!("src/{source}")),
+                    "export const value = 1;\n",
+                ),
+                (
+                    &PathBuf::from("src/app/main.ts"),
+                    &format!("import {{ value }} from '{specifier}';\nvalue;\n"),
+                ),
+            ]);
+            let results = resolved(&paths, dir.path());
+            let authored = results
+                .iter()
+                .find(|e| e.file_path == paths[0])
+                .unwrap_or_else(|| panic!("{specifier}: {source} was not extracted"));
+            let file_node = authored
+                .nodes
+                .iter()
+                .find(|node| node.node_type == "file")
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{specifier}: {source} has no file node: {:?}",
+                        authored.nodes
+                    )
+                });
+            let import = import_edge_of(&results, &paths[1]);
+            assert_eq!(
+                (import.target.as_str(), import.confidence.as_str()),
+                (file_node.id.as_str(), "RESOLVED"),
+                "{specifier} must bind to {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn nodenext_specifier_with_two_candidate_sources_stays_unresolved() {
+        // util.ts and util.tsx both answer for './util.js'. Only TypeScript's
+        // own preference order could pick between them, so the import stays
+        // what the extractor saw instead of binding to a guess.
+        let (dir, paths) = ts_project(&[
+            ("src/util.ts", "export const value = 1;\n"),
+            ("src/util.tsx", "export const value = 1;\n"),
+            ("src/app/main.ts", "import { value } from '../util.js';\n"),
+        ]);
+        let results = resolved(&paths, dir.path());
+        let import = import_edge_of(&results, &paths[2]);
+        assert_eq!(
+            (import.target.as_str(), import.confidence.as_str()),
+            ("../util.js", "EXTRACTED")
+        );
+    }
+
+    #[test]
+    fn compiled_file_present_wins_over_substitution() {
+        // A real util.js is what './util.js' names, authored sibling or not.
+        let (dir, paths) = ts_project(&[
+            ("src/util.ts", "export const value = 1;\n"),
+            ("src/util.js", "export const value = 1;\n"),
+            ("src/app/main.ts", "import { value } from '../util.js';\n"),
+        ]);
+        let results = resolved(&paths, dir.path());
+        let compiled = file_node_of(results.iter().find(|e| e.file_path == paths[1]).unwrap());
+        let import = import_edge_of(&results, &paths[2]);
+        assert_eq!(import.target, compiled.id);
     }
 
     #[test]

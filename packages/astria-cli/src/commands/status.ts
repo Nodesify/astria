@@ -1,6 +1,6 @@
 import { existsSync } from 'fs';
 import { join } from 'path';
-import { graphStats, graphBuildInfo, graphFreshness } from '../native';
+import { graphStats, graphBuildInfo, graphFreshness, scipList } from '../native';
 
 export async function statusCommand(opts: { graph: string; json?: boolean }) {
   try {
@@ -11,15 +11,27 @@ export async function statusCommand(opts: { graph: string; json?: boolean }) {
     const stats = graphStats(opts.graph);
     const build = graphBuildInfo(opts.graph);
     const freshness = graphFreshness(opts.graph);
+    // Compiler indexes live in the same project but are read separately: a
+    // project that never registered one still has a status.
+    let compilerIndexes: ReturnType<typeof scipList> = [];
+    let compilerIndexesError: string | null = null;
+    try {
+      compilerIndexes = scipList(opts.graph);
+    } catch (error: any) {
+      compilerIndexesError = error?.message || String(error);
+    }
     const published = Number(freshness.graphBuiltAt);
     const ageMinutes = freshness.graphBuiltAt && Number.isFinite(published)
       ? Math.max(0, (Date.now() / 1000 - published) / 60) : null;
     const recommendations: string[] = [];
     if (stats.nodeCount === 0 || freshness.status !== 'fresh') recommendations.push('Run astria update with this project path to refresh structural evidence.');
     if (freshness.staleExternalIndexes.length) recommendations.push('Regenerate each stale compiler index from current source, then run astria add --scip <index-file> with this project as --graph. Structural update does not regenerate compiler indexes.');
+    if (compilerIndexes.some((index) => index.stale > 0)) recommendations.push('Index the changed files again with `astria scip .`, then run `astria update .` so their calls bind to definitions again.');
     const result = {
       ...freshness,
       recommendations,
+      compilerIndexes,
+      compilerIndexesError,
       status: stats.nodeCount === 0 ? 'empty' : freshness.status,
       ageMinutes,
       nodes: stats.nodeCount, edges: stats.edgeCount, communities: stats.communityCount, files: stats.fileCount,
@@ -36,6 +48,16 @@ export async function statusCommand(opts: { graph: string; json?: boolean }) {
       console.log(`Nodes: ${stats.nodeCount}; edges: ${stats.edgeCount}; communities: ${stats.communityCount}; files: ${stats.fileCount}`);
       console.log(`Artifacts: ${freshness.artifactsConsistent ? 'consistent' : 'incomplete or mismatched'}`);
       console.log(`Source check: ${freshness.filesChecked} files, ${freshness.checkMilliseconds} ms (content hashes)`);
+      if (compilerIndexes.length) {
+        console.log(`Compiler indexes: ${compilerIndexes.length} registered`);
+        for (const index of compilerIndexes) {
+          const where = index.root === '' ? '.' : index.root;
+          const stale = index.stale > 0 ? `, ${index.stale} document(s) changed since indexing` : '';
+          const bound = index.binding ? `, last build bound ${index.binding.callsBound} call(s)` : '';
+          console.log(`  ${index.id}  ${index.tool} ${index.version}  ${where}  ${index.documents} document(s)${stale}${bound}`);
+        }
+      }
+      if (compilerIndexesError) console.log(`Compiler indexes unavailable: ${compilerIndexesError}`);
       if (freshness.extractionOutdated) console.log('Extraction rules changed; run `astria update .`');
       if (freshness.staleExternalIndexes.length) console.log(`Compiler indexes need reimport: ${freshness.staleExternalIndexes.join(', ')}`);
       if (freshness.error) console.log(`Freshness unavailable: ${freshness.error}`);
