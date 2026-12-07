@@ -358,6 +358,40 @@ for (const m of read('crates/astria-mcp/src/lib.rs').matchAll(/"name": "([a-z_]+
   }
 }
 
+// 10. Agent-integration guide: the platform list and the tool count are
+//     registry facts. This page is where a new platform or MCP tool silently
+//     goes undocumented, and the drift is invisible in code review.
+const agentDoc = read('website/docs/guides/mcp-and-agents.md');
+const platformsSource = read('packages/astria-cli/src/install/platforms.ts');
+const platformNames = [...platformsSource.matchAll(/^ {2}([a-z][a-z0-9]*): \{/gm)].map((m) => m[1]);
+if (platformNames.length === 0) {
+  problems.push('mcp-and-agents.md: platform registry could not be parsed from platforms.ts');
+} else {
+  const listed = agentDoc.match(/Supported platforms: ([^\n]+)/);
+  if (!listed) {
+    problems.push('mcp-and-agents.md: "Supported platforms" list not found');
+  } else {
+    const documented = new Set([...listed[1].matchAll(/`([a-z][a-z0-9]*)`/g)].map((m) => m[1]));
+    for (const name of platformNames) {
+      if (!documented.has(name)) problems.push(`mcp-and-agents.md: platform \`${name}\` is registered but not in the supported list`);
+    }
+    for (const name of documented) {
+      if (!platformNames.includes(name)) problems.push(`mcp-and-agents.md: platform \`${name}\` is documented but not registered`);
+    }
+  }
+}
+const mcpToolNames = [...read('crates/astria-mcp/src/lib.rs').matchAll(/"name": "([a-z_]+)"/g)].map((m) => m[1]);
+const toolCount = agentDoc.match(/MCP stdio server — (\w+) tools/);
+const COUNT_WORDS = { nine: 9, ten: 10, eleven: 11, twelve: 12 };
+if (toolCount && COUNT_WORDS[toolCount[1]] !== mcpToolNames.length) {
+  problems.push(`mcp-and-agents.md: claims ${toolCount[1]} MCP tools, registry registers ${mcpToolNames.length}`);
+}
+for (const match of agentDoc.matchAll(/\((repo_map[^)]*)\)/g)) {
+  for (const tool of match[1].split(',').map((name) => name.replace(/`/g, '').trim())) {
+    if (tool && !mcpToolNames.includes(tool)) problems.push(`mcp-and-agents.md: names MCP tool \`${tool}\`, which is not registered`);
+  }
+}
+
 // Cache/evidence contracts are user-facing guarantees in both architecture pages.
 const storeSource = read('crates/astria-query/src/store.rs');
 const capacity = storeSource.match(/fn clamp_capacity[^]*?const FLOOR: usize = (\d+);[^]*?const CEILING: usize = (\d+);[^]*?const DEFAULT: usize = (\d+);/);

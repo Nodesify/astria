@@ -9,6 +9,17 @@ keywords: [knowledge graph, codebase, ast, tree-sitter, rust, agents, mcp]
 
 **astria** turns any folder into a queryable knowledge graph — deterministic AST extraction in Rust, optional local-embedding semantics, zero API keys, everything on your machine.
 
+```mermaid
+flowchart LR
+  F["Any folder"] --> R["astria run ."]
+  R --> DB[(".astria/db.sqlite")]
+  DB --> CLI["CLI queries"]
+  DB --> MCP["MCP server"]
+  DB --> EX["Wiki · Obsidian · HTML · GraphML"]
+  CLI --> H["Humans"]
+  MCP --> A["AI agents"]
+```
+
 astria is inspired by the Python [Graphify](https://github.com/safishamsi/graphify) project's core idea — turn a corpus into a queryable knowledge graph — but it is an independent, from-scratch implementation: a deterministic, offline-first Rust/tree-sitter pipeline, not a fork or a port. astria is not affiliated with, sponsored by, or endorsed by the Graphify project or Graphify Labs.
 
 You drop into an unfamiliar repo and need to know: what is load-bearing here, what breaks if I change this, where does auth live, how do these two modules connect. Astria returns a budgeted graph view with source locations and explicit provenance. Historical corpus-to-query token ratios describe output size, while the [paired retrieval validation](./explanation/retrieval-validation) measures file recall, symbol retrieval, response budgets, and latency against pinned corpora.

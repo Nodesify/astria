@@ -1,0 +1,46 @@
+{
+  "description": "Astria agent hooks: session context, graph-first nudges and a debounced rebuild after edits. They fail open and dedupe themselves when the same hooks are also installed in settings.json.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "astria hook session-start --managed"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Grep|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "astria hook-guard search --managed"
+          }
+        ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "astria hook-guard read --managed"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const fs=require('fs'),cp=require('child_process'),path=require('path');function refresh(root){const names=process.platform==='win32'?['astria.cmd']:['astria'];const cli=(process.env.PATH||'').split(path.delimiter).flatMap(d=>names.map(n=>path.join(d,n))).find(f=>fs.existsSync(f));if(!cli)return;const entry=process.platform==='win32'?path.join(path.dirname(cli),'node_modules','@nodesify','astria','dist','index.js'):cli;cp.spawn(process.execPath,[entry,'update','.'],{cwd:root,detached:true,stdio:'ignore'}).unref()}try{const root=cp.execSync('git rev-parse --show-toplevel',{encoding:'utf8'}).trim();const stamp=path.join(root,'.astria','.posttool-update');if(fs.existsSync(stamp)&&Date.now()-fs.statSync(stamp).mtimeMs<120000)process.exit(0);fs.mkdirSync(path.dirname(stamp),{recursive:true});fs.writeFileSync(stamp,String(Date.now()));refresh(root)}catch{}\""
+          }
+        ]
+      }
+    ]
+  }
+}

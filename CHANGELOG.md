@@ -4,6 +4,31 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- `astria setup`: detect installed agents (binaries and configuration
+  directories), install the selected integrations, build the graph when it is
+  missing or stale, and run a budgeted `repo_map` as a first-query smoke test.
+  In a git repository it also installs the git freshness hooks unless
+  `--no-git-hooks`; it warns when `astria` is not on `PATH` (MCP configurations
+  name that command). `--platform`, `--all`, `--scope` and `--no-build` cover
+  the explicit cases.
+- Claude integration: `install`/`setup` now write a `SessionStart` hook (a
+  budgeted repo map plus graph-first guidance) and `PreToolUse` search/read
+  guards alongside the existing debounced `PostToolUse` refresh. Managed
+  entries carry `--managed`, so uninstall removes only Astria's hooks and
+  keeps a user's own `astria hook-guard` command. The Claude plugin ships the
+  same hooks in `hooks/hooks.json`; plugin and settings hooks dedupe by
+  session/source and a shared debounce stamp.
+- `astria usage [--since 7d]`: local counts of MCP tool calls, stale-source
+  answers and average duration from `.astria/usage.jsonl` (no question text,
+  no network).
+- MCP: `repo_map` now discloses source freshness like `query_graph` (15-second
+  cache), and every tool call appends a usage line locally.
+- `astria version` and clearer `--help` (sorted commands, examples, help after
+  an unknown command); `astria doctor` checks source freshness and managed
+  Claude hooks.
+
 ## [1.10.0] — 2026-12-07
 
 - `astria scip`: a call the compiler resolves to a definition the AST has no

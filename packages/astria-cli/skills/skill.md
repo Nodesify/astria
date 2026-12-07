@@ -13,18 +13,11 @@ If no path was given, use `.` (current directory). Do not ask the user for a pat
 
 Follow these steps in order. Do not skip steps.
 
-### Step 1 - Check graph state and build if needed
+### Step 1 - Build or update the graph
 
-```bash
-node -e "const fs=require('fs');const p='.astria/graph.json';if(!fs.existsSync(p)){console.log('missing');process.exit(0)}const age=Math.round((Date.now()-fs.statSync(p).mtimeMs)/60000);console.log(age>30?'stale':'fresh')"
-```
+Run `astria update . --if-stale 10`. It builds the graph when missing, refreshes it when the last build is more than 10 minutes old, and exits immediately when fresh.
 
-Act on the result:
-- `missing`: Run `astria run .` — this builds the full graph from scratch. Wait for it to complete.
-- `stale`: Run `astria update .` — incremental rebuild of changed files. Wait for it to complete.
-- `fresh`: Skip to Step 2.
-
-After running `run` or `update`, verify with `astria stats --graph .` that Nodes > 0 (an incremental update with no changes correctly reports 0 nodes added). If Nodes is 0, tell the user: "No supported files found. astria supports Python, JS, TS, Rust, Go, Java, C, C++, Ruby, Swift, Scala, PHP, C#, Lua, Haskell, Elixir, Bash, Dart, Zig, CSS, Markdown, plain text, and PDF."
+After `update`, verify with `astria stats --graph .` that Nodes > 0 (an incremental update with no changes correctly reports 0 nodes added). If Nodes is 0, tell the user no supported files were found and point them at `astria stats --graph .` and the language-support reference for which file types were detected.
 
 ### Step 2 - Read the graph report
 

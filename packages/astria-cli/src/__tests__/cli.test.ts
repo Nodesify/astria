@@ -42,8 +42,8 @@ const expectedCommands: Set<string> = new Set([
   'diff', 'digest', 'doctor', 'explain', 'export', 'global', 'god-nodes', 'health',
   'history', 'hook', 'hook-guard', 'install', 'map', 'mcp', 'merge',
   'merge-driver', 'merge-gate', 'neighbors', 'path', 'prs', 'query',
-  'reflect', 'risk', 'run', 'save-result', 'scip', 'stats', 'status', 'tree',
-  'uninstall', 'update', 'watch', 'wiki',
+  'reflect', 'risk', 'run', 'save-result', 'scip', 'setup', 'stats', 'status', 'tree',
+  'uninstall', 'update', 'usage', 'version', 'watch', 'wiki',
 ]);
 const actualCommands = new Set(program.commands.map((c: Command) => c.name()));
 for (const cmd of expectedCommands) {
@@ -137,9 +137,19 @@ for (const opt of ['--out', '--max-nodes', '--format', '--graph']) {
 assert(optsOf('prs').includes('--conflicts'), 'prs should have --conflicts');
 assert(optsOf('status').includes('--graph'), 'status should have --graph');
 
+// Standard lifecycle commands: setup activates a project, usage reports the
+// local MCP tool calls, version is the long-form counterpart of -V.
+for (const opt of ['--platform', '--all', '--scope', '--no-build', '--no-git-hooks', '--json']) {
+  assert(optsOf('setup').includes(opt), `setup should have ${opt}`);
+}
+for (const opt of ['--graph', '--since', '--json']) {
+  assert(optsOf('usage').includes(opt), `usage should have ${opt}`);
+}
+assert(optsOf('version').includes('--json'), 'version should have --json');
+
 // The query family carries --json so callers get machine-readable results
 // (counts, cursors, build provenance) instead of parsing prose.
-for (const cmd of ['query', 'map', 'explain', 'path', 'affected', 'stats', 'status']) {
+for (const cmd of ['query', 'map', 'explain', 'path', 'affected', 'stats', 'status', 'usage']) {
   assert(optsOf(cmd).includes('--json'), `${cmd} should have --json`);
 }
 // MCP-parity commands: god_nodes / list_communities / get_neighbors.

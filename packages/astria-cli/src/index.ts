@@ -34,6 +34,9 @@ import { diffCommand } from './commands/diff';
 import { historyCommand } from './commands/history';
 import { statusCommand } from './commands/status';
 import { registerInstallCommand } from './commands/install';
+import { registerSetupCommand } from './commands/setup';
+import { usageCommand } from './commands/usage';
+import { versionCommand } from './commands/version';
 import { doctorCommand } from './commands/doctor';
 import { registerHookCommand } from './commands/hook';
 import { mergeDriverInstall, mergeDriverRun, mergeDriverUninstall } from './commands/merge-driver';
@@ -45,7 +48,17 @@ const program = new Command();
 program
   .name('astria')
   .description('Turn any folder into a queryable knowledge graph')
-  .version(require('../package.json').version);
+  .version(require('../package.json').version)
+  .showHelpAfterError()
+  .configureHelp({ sortSubcommands: true })
+  .addHelpText('after', `
+Examples:
+  astria setup                 detect agents, install integrations, build and smoke-test
+  astria query "how are PDFs processed"
+  astria affected runPipeline  blast radius before changing a symbol
+  astria usage --since 7d      what agent tools asked the graph
+
+Run \`astria <command> --help\` for a command's options.`);
 
 program
   .command('run')
@@ -324,7 +337,21 @@ program
   .option('--json', 'Emit machine-readable JSON')
   .action(statusCommand);
 
+program
+  .command('usage')
+  .description('Agent tool usage recorded locally by the MCP server (.astria/usage.jsonl)')
+  .option('--graph <path>', 'Path to project root', '.')
+  .option('--since <duration>', 'Window such as 24h, 7d or 30m', '7d')
+  .option('--json', 'Emit machine-readable JSON')
+  .action(usageCommand);
 
+program
+  .command('version')
+  .description('Print the astria version')
+  .option('--json', 'Emit machine-readable JSON')
+  .action(versionCommand);
+
+registerSetupCommand(program);
 registerInstallCommand(program);
 program.command('doctor')
   .description('Check installation, native runtime, integrations, permissions and graph compatibility without changing setup')

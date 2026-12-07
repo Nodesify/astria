@@ -85,7 +85,7 @@ impl HttpServerConfig {
             let db = root.join(".astria").join("db.sqlite");
             if !db.exists() {
                 return Err(AstriaError::Graph(format!(
-                    "no graph at {} — run `astria run {}` first",
+                    "no graph at {} — run `astria setup` or `astria run {}` first",
                     db.display(),
                     root.display()
                 )));
