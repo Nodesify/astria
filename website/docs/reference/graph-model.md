@@ -37,7 +37,7 @@ A registered compiler index (`astria scip`) may add a `function` node for a call
 | `calls` | A calls B. The callee binds by name, or in Rust through the module layout (`crate::`, `self::`, `super::`, a workspace crate name, a `pub use` re-export); with a registered compiler index (`astria scip`) it binds to the definition the index names | RESOLVED when the callee binds to exactly one definition (0.85 by name, 0.9 through a compiler index); INFERRED when it cannot resolve (the call site is extracted either way) |
 | `contains` | File/class contains symbol | EXTRACTED |
 | `imports` | Import/require/use between files, including barrel re-exports (`export … from`) and side-effect imports (`import 'x'`). A NodeNext `.js`/`.jsx` specifier binds to the TypeScript source it is compiled from | RESOLVED for name-derived file endpoints; EXTRACTED for already structural-ID endpoints |
-| `uses` | Identifier usage within a body | EXTRACTED |
+| `uses` | Identifier usage within a body, and a type named in a signature, field or generic argument (a `type::` name until bound) | EXTRACTED for identifier usage; RESOLVED (score 0.9) when a registered compiler index names the type's definition |
 | `references` | Node mentions a `reference` literal, or a memory document cites a node (from `save-result`, which inserts the doc as a document node immediately) | EXTRACTED |
 | `depends_on` | Document-level dependency (e.g. memory docs citing files) | EXTRACTED |
 | `crate_depends_on` | Cargo workspace/path dependency (honors `package =` renames, `workspace = true`) | EXTRACTED |

@@ -15,6 +15,13 @@ this file is the per-version summary.
   statistics (`astria scip --list`, `astria status`, `_meta`) gain
   `definitionsSynthesized`. Functions a macro generated, which the AST never
   sees, are the main case.
+- `astria scip`: type references bind to the type's definition. Where the
+  index records the symbol enclosing an occurrence, a `uses` edge is created
+  from that declaration to the type (`RESOLVED`, score 0.9); a `uses` edge
+  the extractor recorded is rewritten or confirmed the same way, and a call
+  is never duplicated as a type reference. The statistics gain `usesBound`.
+  An index that records no enclosing symbol for an occurrence (rust-analyzer
+  does this for some top-level occurrences) leaves that reference as it was.
 
 ## [1.9.1] — 2026-12-06
 

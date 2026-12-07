@@ -173,15 +173,21 @@ impl Stage {
                 } else {
                     String::new()
                 };
+                let references = if stats.uses_bound > 0 {
+                    format!(", bound {} type reference(s)", stats.uses_bound)
+                } else {
+                    String::new()
+                };
                 eprintln!(
                     "[astria] scip: {} {} bound {} call(s) to their definitions, corrected {} \
-                     heuristic binding(s), {} file(s) changed since indexing{}",
+                     heuristic binding(s), {} file(s) changed since indexing{}{}",
                     index.tool,
                     index.version,
                     stats.calls_bound,
                     stats.conflicts,
                     stats.stale_documents,
-                    synthesized
+                    synthesized,
+                    references
                 );
             }
             bindings.insert(registered.id.clone(), stats);

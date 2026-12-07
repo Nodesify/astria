@@ -51,8 +51,11 @@ export async function scipCommand(path: string, opts: {
           const synthesized = index.binding.definitionsSynthesized > 0
             ? `, ${index.binding.definitionsSynthesized} definition(s) synthesized`
             : '';
+          const references = index.binding.usesBound > 0
+            ? `, ${index.binding.usesBound} type reference(s) bound`
+            : '';
           console.log(`  Last build: ${index.binding.callsBound} call(s) bound to their definitions, ` +
-            `${index.binding.confirmed} confirmed, ${index.binding.conflicts} corrected${synthesized}`);
+            `${index.binding.confirmed} confirmed, ${index.binding.conflicts} corrected${synthesized}${references}`);
         }
       }
       if (indexes.some((index) => index.stale > 0)) {

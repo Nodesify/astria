@@ -584,6 +584,9 @@ pub struct ScipBindingJs {
     /// Macro-generated callables whose definition node the binder created
     /// because a call resolved to one.
     pub definitions_synthesized: i64,
+    /// Type references bound to the type's definition, including references
+    /// the extractor dropped and the binder re-created from the index.
+    pub uses_bound: i64,
 }
 
 #[napi(object, use_nullable = true)]
@@ -628,6 +631,7 @@ pub fn scip_list(root: String) -> napi::Result<Vec<ScipStatusJs>> {
                 confirmed: stats.confirmed as i64,
                 conflicts: stats.conflicts as i64,
                 definitions_synthesized: stats.definitions_synthesized as i64,
+                uses_bound: stats.uses_bound as i64,
             }),
         })
         .collect())

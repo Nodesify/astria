@@ -57,17 +57,23 @@ pub struct BindStats {
     pub confirmed: usize,
     /// Heuristic bindings the index disagrees with. The index wins.
     pub conflicts: usize,
+    /// Type references (`uses` on a `type::` name) rewritten to the type's
+    /// definition.
+    #[serde(default)]
+    pub uses_bound: usize,
     /// Callables the AST has no node for (macro-generated items, extraction
     /// gaps) whose node was synthesized because a call bound to it.
     #[serde(default)]
     pub definitions_synthesized: usize,
 }
 
-/// Which edges the index may rewrite: unbound calls and heuristic bindings.
-/// EXTRACTED calls are certain, and an edge the index already bound is left
-/// alone, which makes a second pass idempotent.
+/// Which edges the index may rewrite: unbound calls and heuristic bindings,
+/// plus type references. The extractor records a type named in a signature,
+/// field or generic argument as a `uses` edge; the in-repo resolver may have
+/// bound it to a unique same-named type already, or left it unresolved.
 fn eligible(edge: &ExtractedEdge) -> bool {
-    edge.relation == "calls"
+    let relation = edge.relation == "calls" || edge.relation == "uses";
+    relation
         && (edge.confidence == "INFERRED"
             || (edge.confidence == "RESOLVED" && edge.confidence_score != Some(BOUND_SCORE)))
 }
@@ -108,6 +114,43 @@ fn definition_node(extraction: &Extraction, name: &str, line: u32) -> Option<Str
         if distance > DEFINITION_LINE_TOLERANCE
             || !definition_name(&node.label).eq_ignore_ascii_case(name)
         {
+            continue;
+        }
+        match best {
+            Some((best_distance, _)) if distance > best_distance => {}
+            Some((best_distance, id)) if distance == best_distance => {
+                if id != node.id.as_str() {
+                    tied = true;
+                }
+            }
+            _ => {
+                best = Some((distance, node.id.as_str()));
+                tied = false;
+            }
+        }
+    }
+    if tied {
+        None
+    } else {
+        best.map(|(_, id)| id.to_string())
+    }
+}
+
+/// The declaration that starts where the index says an occurrence's enclosing
+/// symbol starts: the nearest function, class or test within the tolerance.
+/// `None` when two are equally near or none is — attribution would be a guess.
+fn node_near(extraction: &Extraction, line: u32) -> Option<String> {
+    let mut best: Option<(u32, &str)> = None;
+    let mut tied = false;
+    for node in &extraction.nodes {
+        if !BINDABLE.contains(&node.node_type.as_str()) {
+            continue;
+        }
+        let Some(node_line) = node.source_line else {
+            continue;
+        };
+        let distance = node_line.abs_diff(line);
+        if distance > DEFINITION_LINE_TOLERANCE {
             continue;
         }
         match best {
@@ -181,12 +224,14 @@ fn synthesize_definition(
 }
 
 /// The first same-named use at or below a call's line. Occurrences are
-/// sorted by line, so the first match is on the nearest line.
+/// sorted by line, so the first match is on the nearest line. A type
+/// reference is stamped on its own line, so `window` is 0 for one.
 fn nearest_use(
     index: &ScipIndex,
     document: &ScipDocument,
     line: u32,
     name: &str,
+    window: u32,
 ) -> Option<(usize, u32)> {
     let start = document
         .occurrences
@@ -194,7 +239,7 @@ fn nearest_use(
     document.occurrences[start..]
         .iter()
         .enumerate()
-        .take_while(|(_, occurrence)| occurrence.line <= line + LINE_WINDOW)
+        .take_while(|(_, occurrence)| occurrence.line <= line + window)
         .find(|(_, occurrence)| is_use(occurrence) && index.name(occurrence.symbol) == name)
         .map(|(offset, occurrence)| (start + offset, occurrence.line))
 }
@@ -313,7 +358,14 @@ pub fn bind(
         let line = extractions[position].edges[edge_position]
             .source_line
             .expect("an eligible edge has a line");
-        let Some((offset, use_line)) = nearest_use(index, document, line, name) else {
+        // A call may name its callee on the next line of a chain; a type
+        // reference sits on its own line.
+        let window = if extractions[position].edges[edge_position].relation == "calls" {
+            LINE_WINDOW
+        } else {
+            0
+        };
+        let Some((offset, use_line)) = nearest_use(index, document, line, name, window) else {
             continue;
         };
         let mut targets: HashSet<String> = HashSet::new();
@@ -376,13 +428,87 @@ pub fn bind(
             edge.target = target;
             edge.confidence = "RESOLVED".into();
             edge.confidence_score = Some(BOUND_SCORE);
-            stats.calls_bound += 1;
+            if edge.relation == "calls" {
+                stats.calls_bound += 1;
+            } else {
+                stats.uses_bound += 1;
+            }
         } else if edge.target == target {
             stats.confirmed += 1;
         } else {
             edge.target = target;
             edge.confidence_score = Some(BOUND_SCORE);
             stats.conflicts += 1;
+        }
+    }
+
+    // Type references the extractor dropped — no unique same-named type to
+    // resolve them to — are still in the index. Attribute each to the
+    // declaration the index says encloses it, unless a call or an existing
+    // `uses` edge already represents the same reference.
+    for (document_index, document) in index.documents.iter().enumerate() {
+        if !fresh[document_index] {
+            continue;
+        }
+        let Some(extraction_index) = extracted[document_index] else {
+            continue;
+        };
+        let extraction = &mut extractions[extraction_index];
+        for occurrence in &document.occurrences {
+            if !is_use(occurrence) {
+                continue;
+            }
+            let Some(target) = target_of.get(&occurrence.symbol).cloned() else {
+                continue;
+            };
+            let line = occurrence.line;
+            let name = index.name(occurrence.symbol);
+            // The callee of a call is not a type reference: its `calls` edge
+            // already names the definition.
+            let called = extraction.edges.iter().any(|edge| {
+                edge.relation == "calls"
+                    && edge
+                        .source_line
+                        .is_some_and(|at| at <= line && at.saturating_add(LINE_WINDOW) >= line)
+                    && callee(edge).eq_ignore_ascii_case(name)
+            });
+            if called {
+                continue;
+            }
+            // An import path is not a reference from the body.
+            if extraction
+                .edges
+                .iter()
+                .any(|edge| edge.relation == "imports" && edge.source_line == Some(line))
+            {
+                continue;
+            }
+            // Already represented, including by a heuristic binding that
+            // named the same target.
+            if extraction.edges.iter().any(|edge| {
+                edge.relation == "uses" && edge.source_line == Some(line) && edge.target == target
+            }) {
+                continue;
+            }
+            let Some(enclosing) = occurrence
+                .enclosing_line
+                .and_then(|at| node_near(extraction, at))
+            else {
+                continue;
+            };
+            if enclosing == target {
+                continue;
+            }
+            extraction.edges.push(ExtractedEdge {
+                source: enclosing,
+                target,
+                relation: "uses".into(),
+                confidence: "RESOLVED".into(),
+                confidence_score: Some(BOUND_SCORE),
+                source_file: extraction.file_path.clone(),
+                source_line: Some(line),
+            });
+            stats.uses_bound += 1;
         }
     }
     stats
@@ -971,5 +1097,45 @@ impl Other {
         let again = bind(&index, &mut extractions, &disk_hashes());
         assert_eq!(again.definitions_synthesized, 0, "{again:?}");
         assert_eq!(extractions[1].nodes.len(), snapshot);
+    }
+
+    #[test]
+    fn a_type_reference_binds_to_the_type_its_index_names() {
+        // A signature names a type; the extractor records that as a `uses`
+        // edge. Two files define `Shape`, so the name alone cannot pick one;
+        // the edge is left as the extractor wrote it and the index says which
+        // type the reference is.
+        let (dir, mut extractions) = project(&[
+            (
+                "src/lib.rs",
+                "mod a;\nmod b;\n\nfn area(shape: &Shape) -> u32 {\n    0\n}\n",
+            ),
+            ("src/a.rs", "pub struct Shape;\n"),
+            ("src/b.rs", "pub struct Shape;\n"),
+        ]);
+        let index = built_index(
+            dir.path(),
+            vec![
+                ("src/lib.rs", vec![reference(4, &rust("a/Shape#"))]),
+                ("src/a.rs", vec![definition(1, &rust("a/Shape#"))]),
+            ],
+        );
+        let area = node_at(&extractions[0], "area()", 4);
+        let stats = bind(&index, &mut extractions, &disk_hashes());
+        assert_eq!(stats.uses_bound, 1, "{stats:?}");
+        assert_eq!(stats.calls_bound, 0, "{stats:?}");
+        let lib = &extractions[0];
+        let shape = node_at(&extractions[1], "Shape", 1);
+        let uses: Vec<_> = lib
+            .edges
+            .iter()
+            .filter(|edge| edge.relation == "uses" && edge.source == area)
+            .collect();
+        assert!(
+            uses.iter().any(|edge| edge.target == shape
+                && edge.confidence == "RESOLVED"
+                && edge.confidence_score == Some(BOUND_SCORE)),
+            "{uses:?}"
+        );
     }
 }
