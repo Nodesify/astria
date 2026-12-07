@@ -14,18 +14,18 @@ How astria is measured, what each number means, and how it compares — consolid
 
 ```mermaid
 flowchart LR
-  E[Evaluation] --> C[Cost]
-  E --> Q[Quality]
-  E --> S[Speed]
-  E --> M[Memory]
-  C --> T1[Token economy]
-  C --> T2[Budget compliance]
-  Q --> Q1[File recall@k]
-  Q --> Q2[Definition recall@5]
-  Q --> Q3[Answer correctness]
-  S --> S1[Build time]
-  S --> S2[Query latency]
-  M --> M1[LoCoMo recall@5 and MRR]
+  subgraph Cost
+    T1["Token economy"] --> T2["Budget compliance"]
+  end
+  subgraph Quality
+    Q1["File recall@k"] --> Q2["Definition recall@5"] --> Q3["Answer correctness"]
+  end
+  subgraph Speed
+    S1["Build time"] --> S2["Query latency"]
+  end
+  subgraph Memory
+    M1["LoCoMo recall@5 · MRR"]
+  end
 ```
 
 ## Scorecard — latest paired run (December 6, 2026)

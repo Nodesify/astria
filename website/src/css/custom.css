@@ -290,19 +290,63 @@ div[class*='copyButton'] button:hover {
   color: var(--ifm-color-primary-lighter);
 }
 
-/* Tables */
-table {
+/* Tables — bordered, striped, hoverable. Infima keeps display:block +
+   overflow:auto, so wide tables scroll horizontally on small screens. */
+.markdown table {
+  font-size: 0.92rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
   border-radius: var(--ast-radius-md);
-  overflow: hidden;
 }
 
-th {
+.markdown thead {
   background: var(--ifm-color-emphasis-100);
-  font-weight: 600;
 }
 
-[data-theme='dark'] th {
+[data-theme='dark'] .markdown thead {
   background: var(--ifm-color-emphasis-200);
+}
+
+.markdown th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.markdown td {
+  font-variant-numeric: tabular-nums;
+}
+
+.markdown tbody tr {
+  transition: background 0.12s var(--ast-ease);
+}
+
+.markdown tbody tr:hover {
+  background: rgba(139, 92, 246, 0.06);
+}
+
+[data-theme='dark'] .markdown tbody tr:hover {
+  background: rgba(139, 92, 246, 0.12);
+}
+
+/* Mermaid diagrams — glass panel, centered, scrollable */
+.docusaurus-mermaid-container {
+  margin: 1.5rem 0;
+  padding: 1.3rem 1.2rem;
+  background: var(--ifm-background-surface-color);
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: var(--ast-radius-lg);
+  overflow-x: auto;
+}
+
+[data-theme='dark'] .docusaurus-mermaid-container {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--ast-dark-border, rgba(196, 181, 253, 0.14));
+}
+
+.docusaurus-mermaid-container svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
 }
 
 /* Admonitions */

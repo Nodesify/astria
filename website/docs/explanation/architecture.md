@@ -147,43 +147,24 @@ For a concrete agent procedure and machine-readable documentation entry points, 
 ## Crate responsibilities
 
 ```mermaid
-flowchart TB
-  core["astria-core<br/>types · schema · paths"]
-  paths["astria-paths"]
-  detect["astria-detect"]
-  extract["astria-extract"]
-  build["astria-build"]
-  cluster["astria-cluster"]
-  analyze["astria-analyze"]
-  query["astria-query"]
-  mcp["astria-mcp"]
-  napi["astria-napi<br/>pipeline orchestration"]
-  report["astria-report"]
-  export["astria-export"]
-  ingest["astria-ingest · pdf · office · gws · audio"]
-  semantic["astria-semantic · embed"]
-  core --> paths
-  core --> detect
-  core --> extract
-  core --> build
-  core --> cluster
-  core --> analyze
-  core --> query
-  detect --> extract
+flowchart LR
+  subgraph src["source"]
+    detect["astria-detect"] --> extract["astria-extract"]
+  end
+  subgraph graph["graph"]
+    build["astria-build"] --> cluster["astria-cluster"] --> analyze["astria-analyze"]
+  end
+  subgraph serve["serve"]
+    query["astria-query"] --> mcp["astria-mcp"]
+  end
   extract --> build
-  build --> cluster
-  cluster --> analyze
-  analyze --> report
-  semantic --> build
-  ingest --> extract
-  build --> query
-  query --> mcp
-  napi --> detect
-  napi --> extract
-  napi --> build
-  napi --> report
-  napi --> export
-  build --> export
+  analyze --> report["astria-report"]
+  analyze --> export["astria-export"]
+  cluster --> query
+  core["astria-core · schema · types"] -.-> build
+  napi["astria-napi · orchestration"] -.-> extract
+  napi -.-> analyze
+  napi -.-> report
 ```
 
 | Crate | Responsibility |

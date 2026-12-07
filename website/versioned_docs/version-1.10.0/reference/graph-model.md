@@ -58,6 +58,15 @@ A registered compiler index (`astria scip`) may add a `function` node for a call
 
 Every edge is labeled with a provenance value, plus a numeric `confidence_score`:
 
+```mermaid
+flowchart LR
+  N1["Definition node"] -->|"EXTRACTED"| N2["Definition node"]
+  N1 -->|"RESOLVED<br/>name or compiler binding"| N3["Definition node"]
+  N1 -.->|"INFERRED<br/>heuristic or learned"| N4["Definition node"]
+  N1 -.->|"SEMANTIC<br/>model-proposed"| N5["Concept node"]
+  N1 -.->|"AMBIGUOUS<br/>do not pick silently"| N6["Candidate node"]
+```
+
 - **EXTRACTED** — found directly in the source (AST match, manifest parse, SCIP index). Declared fact.
 - **RESOLVED** — a call or import endpoint bound using source names, qualified scopes and supported imports, or a call endpoint a registered compiler index names. The syntax is extracted either way; a name-derived endpoint remains name inference (score 0.85), while one a compiler index names is compiler resolution (score 0.9). It sits below EXTRACTED: high-fidelity tiers and EXTRACTED-only health checks exclude it. Ambiguous or missing targets remain INFERRED.
 - **INFERRED** — deduced: unresolvable call stubs, embeddings, learned edges, hyperedges, global-graph type matching.

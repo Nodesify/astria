@@ -9,6 +9,17 @@ keywords: [embeddings, llm, semantic, claude, openai, gemini, jev, judge, simila
 
 Two independent semantic layers, both optional. Without them, the graph is purely structural (AST-extracted) — still fully queryable.
 
+```mermaid
+flowchart LR
+  S["Structural graph"] --> E["--embed<br/>local ONNX model"]
+  S --> L["--backend<br/>LLM enrichment"]
+  E --> SE["similar_to edges<br/>semantic query recall"]
+  L --> C["concept · entity nodes<br/>SEMANTIC edges"]
+  SE --> G["Merged graph"]
+  C --> G
+  G --> X["clustering · queries · exports"]
+```
+
 ## Local embeddings (no API key)
 
 ```bash
