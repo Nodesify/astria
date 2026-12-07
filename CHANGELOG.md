@@ -4,7 +4,7 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.10.0] — 2026-12-07
 
 - `astria scip`: a call the compiler resolves to a definition the AST has no
   node for — an item a macro generated, or a helper the extractor keeps out
@@ -1063,3 +1063,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.9.0]: https://github.com/Nodesify/astria/compare/v1.8.0...v1.9.0
 
 [1.9.1]: https://github.com/Nodesify/astria/compare/v1.9.0...v1.9.1
+
+[1.10.0]: https://github.com/Nodesify/astria/compare/v1.9.1...v1.10.0
