@@ -29,19 +29,75 @@ function lineCount(file) {
   try { return readFileSync(file, 'utf8').split('\n').length; } catch { return 0; }
 }
 
+// A citation may give the full path once and the bare file name afterwards
+// ("at graph_update.rs:30"). Resolve a bare name against the worktree: one
+// file with that basename is the referent; several make it ambiguous.
+function byBasename(worktree) {
+  const index = new Map();
+  const all = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '.git' || entry.name === '.astria' || entry.name === 'node_modules') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else {
+        const list = index.get(entry.name) || [];
+        list.push(full);
+        index.set(entry.name, list);
+        all.push(path.relative(worktree, full).replace(/\\/g, '/'));
+      }
+    }
+  };
+  walk(worktree);
+  return { byName: index, all };
+}
+
+// "astria-napi/src/pipeline.rs" for "crates/astria-napi/src/pipeline.rs":
+// resolve an omitted root prefix only when the suffix names exactly one file.
+function bySuffix(files, target) {
+  const matches = files.filter((file) => file === target || file.endsWith('/' + target));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 const results = {};
 for (const name of readdirSync(runsDir).sort()) {
   const answerFile = path.join(runsDir, name, 'answer.md');
   if (!existsSync(answerFile)) continue;
   const answer = readFileSync(answerFile, 'utf8');
   const worktree = path.join(wtRoot, name);
+  const basenames = byBasename(worktree);
 
   const citations = [];
+  const lastFull = new Map();
   for (const match of answer.matchAll(CITATION)) {
     const target = match[1].replace(/\\/g, '/');
     const line = match[2] ? Number(match[2]) : null;
-    const absolute = path.isAbsolute(target) ? target : path.join(worktree, target);
-    const exists = existsSync(absolute);
+    const base = path.posix.basename(target);
+    let absolute = path.isAbsolute(target) ? target : path.join(worktree, target);
+    let exists = existsSync(absolute);
+    if (!exists && target.includes('/') && !path.isAbsolute(target)) {
+      const suffix = bySuffix(basenames.all, target);
+      if (suffix) {
+        absolute = path.join(worktree, suffix);
+        exists = true;
+      }
+    }
+    if (!exists && lastFull.has(base)) {
+      // "at graph_update.rs:30" after the full path: same directory.
+      const sameDirectory = path.join(worktree, path.posix.dirname(lastFull.get(base)), base);
+      if (existsSync(sameDirectory)) {
+        absolute = sameDirectory;
+        exists = true;
+      }
+    }
+    if (!exists) {
+      const candidates = basenames.byName.get(base) || [];
+      if (candidates.length === 1) {
+        absolute = candidates[0];
+        exists = true;
+      }
+    }
+    if (target.includes('/')) lastFull.set(base, target);
     const within = exists && line !== null ? line >= 1 && line <= lineCount(absolute) : exists;
     citations.push({ target, line, exists, valid: exists && within });
   }
