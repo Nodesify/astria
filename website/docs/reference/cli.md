@@ -55,7 +55,15 @@ Running the indexer needs the tool once: `rust-analyzer` ships with the Rust too
 
 Binding is per document and never touches the extraction: a document whose content hash still matches the one the index was sealed against binds, and one edited since indexing keeps its name-derived edges until it is indexed again — the rest of the index stays in use. Bound calls are `RESOLVED` at score 0.9 (the name heuristic uses 0.85), a name-derived edge the index confirms keeps its 0.85, and an edge the index contradicts is rewritten to the compiler's target and counted as a correction. A call the index resolves to a definition the AST has no node for — an item a macro generated, or a helper the extractor keeps out of the graph — creates that definition node instead of staying `INFERRED`: once per definition, in its file, with an id in a `macrogen_` namespace and a `contains` edge from the file; a definition no call reaches adds no node. A type named in a signature, field or generic argument binds to the type's definition the same way when the index records the declaration enclosing it (`usesBound` in the statistics). Calls into std or external crates stay `INFERRED`: the index names only the project's own definitions. On ripgrep the share of calls bound to a definition went from 24.2% to 50.7%, with 14 heuristic bindings corrected; on astria's own repository 330 calls bound, 4,611 name bindings were confirmed and none were wrong, the 11.3 MB index taking 44 s to make and 126 ms of an 11 s build to apply.
 
-Registered indexes live in `.astria/scip/` (the raw index plus a JSON sidecar of tool, version, time and per-document hashes), and registering one for the same directory and toolchain replaces the previous one. `astria status` lists them with their age, stale-document count and last binding. `[scip] auto = true` in `.astria.toml` indexes changed documents again during `update`; without it, `astria scip` is the only way an index changes. This layer is separate from `astria add --scip`, which files an index's symbols as nodes of their own.
+Registered indexes live in `.astria/scip/` (the raw index plus a JSON sidecar of tool, version, time and per-document hashes), and registering one for the same directory and toolchain replaces the previous one. `astria status` lists them with their age, stale-document count and last binding. `astria scip` chooses the indexer from the directory's manifest, and a project without a `Cargo.toml` or `tsconfig.json` can name a known SCIP indexer in `.astria.toml`:
+
+```toml
+[scip]
+auto = true            # re-index changed documents during update
+indexer = "scip-go"    # scip-go, scip-java or scip-clang
+```
+
+The configured indexer is one of those names, run with `--output <file>` and the directory as its working directory — an arbitrary command line is never executed; a tool that is missing reports its install hint. `[scip] auto = true` indexes changed documents again during `update`; without it, `astria scip` is the only way an index changes. This layer is separate from `astria add --scip`, which files an index's symbols as nodes of their own.
 
 Builds also pick up, automatically:
 

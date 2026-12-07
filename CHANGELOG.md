@@ -22,6 +22,13 @@ this file is the per-version summary.
   is never duplicated as a type reference. The statistics gain `usesBound`.
   An index that records no enclosing symbol for an occurrence (rust-analyzer
   does this for some top-level occurrences) leaves that reference as it was.
+- `astria scip` runs a known external indexer for a project without a
+  `Cargo.toml` or `tsconfig.json`: `[scip] indexer = "scip-go"` (or
+  `scip-java`, `scip-clang`) in `.astria.toml` selects it by name, and
+  `astria scip` or a stale index under `[scip] auto` runs it with
+  `--output <file>`. Only those names are accepted — the configuration never
+  runs an arbitrary command line — and a missing tool reports its install
+  hint. Projects that need another indexer keep `--import`.
 
 ## [1.9.1] — 2026-12-06
 
