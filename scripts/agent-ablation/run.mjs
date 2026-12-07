@@ -67,7 +67,7 @@ for (const condition of conditions) {
     const before = spawnSync('git', ['status', '--porcelain'], { cwd: worktree, encoding: 'utf8' }).stdout;
     const started = Date.now();
     const result = spawnSync(claudeCommand(), [
-      '-p', PROMPTS[task],
+      '-p',
       '--output-format', 'stream-json',
       '--verbose',
       '--max-turns', '25',
@@ -77,6 +77,7 @@ for (const condition of conditions) {
     ], {
       cwd: worktree,
       encoding: 'utf8',
+      input: PROMPTS[task],
       timeout: 15 * 60 * 1000,
       maxBuffer: 64 * 1024 * 1024,
       shell: process.platform === 'win32',

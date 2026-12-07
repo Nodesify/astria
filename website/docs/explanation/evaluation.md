@@ -26,6 +26,7 @@ flowchart LR
   subgraph Memory
     M1["LoCoMo recall@5 · MRR"]
   end
+  Cost ~~~ Quality ~~~ Speed ~~~ Memory
 ```
 
 ## Scorecard — latest paired run (December 6, 2026)
