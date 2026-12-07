@@ -51,7 +51,7 @@ Priority meanings: **P1** = fix before relying on the affected feature in produc
 
 ### F01 · P1 · HTML exports allow mixed-case script terminators
 
-**Evidence:** [export_html.rs](/C:/Nodesify/nodesify-graphify/crates/astria-export/src/export_html.rs:130).
+**Evidence:** [export_html.rs](../crates/astria-export/src/export_html.rs:130).
 
 Embedded graph JSON replaces lowercase `</script` only. HTML recognizes mixed-case closing tags too, so a label containing `</SCRIPT><script>…</script>` can terminate the data script and introduce executable markup when someone opens the exported graph. JSON serialization alone does not make a string safe inside an HTML script element.
 
@@ -59,7 +59,7 @@ Embedded graph JSON replaces lowercase `</script` only. HTML recognizes mixed-ca
 
 ### F02 · P1 · LLM enrichment can send MCP configuration credentials
 
-**Evidence:** [manifest allowlist](/C:/Nodesify/nodesify-graphify/crates/astria-core/src/types.rs:64), [semantic candidate collection](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/semantic_pass.rs:127), [raw content reading](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/lib.rs:234).
+**Evidence:** [manifest allowlist](../crates/astria-core/src/types.rs:64), [semantic candidate collection](../crates/astria-napi/src/semantic_pass.rs:127), [raw content reading](../crates/astria-semantic/src/lib.rs:234).
 
 MCP config files are intentionally discovered. Their deterministic extractor preserves environment variable names, but the semantic pass separately reads the original file and sends its entire contents to the configured LLM backend. With a remote backend, literal `env` credentials can leave the machine despite the names-only extraction policy.
 
@@ -67,7 +67,7 @@ MCP config files are intentionally discovered. Their deterministic extractor pre
 
 ### F03 · P1 · `bolt+s://` silently uses plaintext TCP
 
-**Evidence:** [URI parser](/C:/Nodesify/nodesify-graphify/crates/astria-bolt/src/lib.rs:39), [connection](/C:/Nodesify/nodesify-graphify/crates/astria-bolt/src/lib.rs:102).
+**Evidence:** [URI parser](../crates/astria-bolt/src/lib.rs:39), [connection](../crates/astria-bolt/src/lib.rs:102).
 
 The parser accepts the secure URI scheme but discards its encryption meaning; the client always connects with `TcpStream` and sends authentication in HELLO. A TLS-only server fails, and a plaintext-capable endpoint can receive credentials without the protection requested by the caller. Neo4j defines `+s` as encryption with certificate verification. [Neo4j SSL framework](https://neo4j.com/docs/operations-manual/current/security/ssl-framework/).
 
@@ -75,7 +75,7 @@ The parser accepts the secure URI scheme but discards its encryption meaning; th
 
 ### F04 · P1 · HTTP MCP can exhaust threads and memory before authentication
 
-**Evidence:** [request parser](/C:/Nodesify/nodesify-graphify/crates/astria-mcp/src/http.rs:113), [connection loop](/C:/Nodesify/nodesify-graphify/crates/astria-mcp/src/http.rs:345).
+**Evidence:** [request parser](../crates/astria-mcp/src/http.rs:113), [connection loop](../crates/astria-mcp/src/http.rs:345).
 
 Every accepted connection creates a thread. Request/header lines have no byte limits, sockets have no read/write deadlines, and authentication occurs after the body is read. The 10 MB body cap does not bound headers, concurrent bodies, or clients that never finish a request. This affects network-reachable servers even when a token is configured.
 
@@ -83,7 +83,7 @@ Every accepted connection creates a thread. Request/header lines have no byte li
 
 ### F05 · P1 · Media downloads bypass the URL fetcher's SSRF controls
 
-**Evidence:** [media dispatch](/C:/Nodesify/nodesify-graphify/crates/astria-ingest/src/lib.rs:84), [yt-dlp invocation](/C:/Nodesify/nodesify-graphify/crates/astria-audio/src/lib.rs:389).
+**Evidence:** [media dispatch](../crates/astria-ingest/src/lib.rs:84), [yt-dlp invocation](../crates/astria-audio/src/lib.rs:389).
 
 Media URLs receive the initial string-level check, then go directly to yt-dlp. They never enter `fetch_bytes`, where DNS answers, redirects, download sizes, and request deadlines are checked. A hostname resolving internally or a redirected media URL is outside the advertised SSRF protection. The external command also has no total execution/download bound here.
 
@@ -91,7 +91,7 @@ Media URLs receive the initial string-level check, then go directly to yt-dlp. T
 
 ### F06 · P2 · URL DNS validation is separate from the actual connection
 
-**Evidence:** [resolved-host validation](/C:/Nodesify/nodesify-graphify/crates/astria-ingest/src/lib.rs:620), [fetch loop](/C:/Nodesify/nodesify-graphify/crates/astria-ingest/src/lib.rs:224).
+**Evidence:** [resolved-host validation](../crates/astria-ingest/src/lib.rs:620), [fetch loop](../crates/astria-ingest/src/lib.rs:224).
 
 The code checks DNS addresses, then ureq resolves again when connecting. The source itself documents the DNS rebinding race. Checking redirects does not close that gap.
 
@@ -99,7 +99,7 @@ The code checks DNS addresses, then ureq resolves again when connecting. The sou
 
 ### F07 · P1 · Local HTTP MCP lacks Origin/Host protection
 
-**Evidence:** [HTTP routing](/C:/Nodesify/nodesify-graphify/crates/astria-mcp/src/http.rs:258).
+**Evidence:** [HTTP routing](../crates/astria-mcp/src/http.rs:258).
 
 Requests are checked for the optional bearer token, but no Origin or Host allowlist exists. Default loopback mode has no token. This leaves the local graph service without the transport's DNS rebinding defense; exact browser exploitability depends on browser/network protections. Origin validation is required by the advertised MCP transport specification. [MCP 2025-06-18 transport security](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#security-warning).
 
@@ -109,7 +109,7 @@ Requests are checked for the optional bearer token, but no Origin or Host allowl
 
 ### F08 · P1 · Normal source paths do not match risk-analysis paths
 
-**Evidence:** [risk file selection](/C:/Nodesify/nodesify-graphify/crates/astria-analyze/src/risk.rs:49), [node lookup](/C:/Nodesify/nodesify-graphify/crates/astria-analyze/src/risk.rs:83), [absolute pipeline corpus](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/graph_update.rs:66), [stored extraction path](/C:/Nodesify/nodesify-graphify/crates/astria-extract/src/walkers.rs:1060).
+**Evidence:** [risk file selection](../crates/astria-analyze/src/risk.rs:49), [node lookup](../crates/astria-analyze/src/risk.rs:83), [absolute pipeline corpus](../crates/astria-napi/src/graph_update.rs:66), [stored extraction path](../crates/astria-extract/src/walkers.rs:1060).
 
 Git returns repository-relative paths; ordinary pipeline extraction stores absolute source paths. `compute_risk` uses exact equality with the relative Git path. Consequently, changed code can have no selected symbols and produce a zero risk score.
 
@@ -117,7 +117,7 @@ Git returns repository-relative paths; ordinary pipeline extraction stores absol
 
 ### F09 · P1 · The CI merge gate does not evaluate the PR's committed diff
 
-**Evidence:** [git_changed_files](/C:/Nodesify/nodesify-graphify/crates/astria-analyze/src/risk.rs:49), [merge gate risk invocation](/C:/Nodesify/nodesify-graphify/packages/astria-cli/src/commands/merge-gate.ts:117).
+**Evidence:** [git_changed_files](../crates/astria-analyze/src/risk.rs:49), [merge gate risk invocation](../packages/astria-cli/src/commands/merge-gate.ts:117).
 
 Risk inspects `git diff HEAD` or `--cached`. A clean CI checkout of a PR has no working-tree/index changes, so committed PR changes are invisible. The command is documented as a CI gate for a pending diff, but has no base-ref/range input.
 
@@ -125,7 +125,7 @@ Risk inspects `git diff HEAD` or `--cached`. A clean CI checkout of a PR has no 
 
 ### F10 · P1 · Risk failures are silently omitted from the gate
 
-**Evidence:** [catch around riskReport](/C:/Nodesify/nodesify-graphify/packages/astria-cli/src/commands/merge-gate.ts:124).
+**Evidence:** [catch around riskReport](../packages/astria-cli/src/commands/merge-gate.ts:124).
 
 Any risk error is treated like an intentional outside-Git skip. Database failures and failed Git execution remove the check from `checks`, and `every()` can still report success.
 
@@ -135,7 +135,7 @@ Any risk error is treated like an intentional outside-Git skip. Database failure
 
 ### F11 · P1 · Symbol/file identifiers are not collision-free
 
-**Evidence:** [file and symbol naming](/C:/Nodesify/nodesify-graphify/crates/astria-extract/src/naming.rs:10), [normalization](/C:/Nodesify/nodesify-graphify/crates/astria-core/src/ids.rs:18), [duplicate suppression](/C:/Nodesify/nodesify-graphify/crates/astria-build/src/lib.rs:87).
+**Evidence:** [file and symbol naming](../crates/astria-extract/src/naming.rs:10), [normalization](../crates/astria-core/src/ids.rs:18), [duplicate suppression](../crates/astria-build/src/lib.rs:87).
 
 File stems drop extensions, flatten path components with underscores, and are lowercased with punctuation normalization. `src/foo.ts` and `src/foo.js`, `a/b_c.rs` and `a_b/c.rs`, and case-distinct symbols can share IDs. The builder skips duplicate IDs, losing one definition and combining relationships.
 
@@ -143,7 +143,7 @@ File stems drop extensions, flatten path components with underscores, and are lo
 
 ### F12 · P1 · Global replacement deletes old data outside its transaction
 
-**Evidence:** [global_add](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/global.rs:127), [prune_tag](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/global.rs:300).
+**Evidence:** [global_add](../crates/astria-napi/src/global.rs:127), [prune_tag](../crates/astria-napi/src/global.rs:300).
 
 Existing tag nodes/edges are pruned before the insertion transaction starts. If reading/inserting the replacement fails, rollback cannot restore the previously committed graph. Pruning itself uses separate statements.
 
@@ -151,7 +151,7 @@ Existing tag nodes/edges are pruned before the insertion transaction starts. If 
 
 ### F13 · P1 · Automatic global tags can duplicate a repo or replace another
 
-**Evidence:** [pick_tag](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/global.rs:48).
+**Evidence:** [pick_tag](../crates/astria-napi/src/global.rs:48).
 
 The allocator knows taken tags but not which root owns them. Re-adding the same root without `--as` chooses a new tag instead of updating its old one. It also checks raw names against stored normalized names, then normalizes only afterward; names such as `Foo-Bar` and `foo_bar` can converge onto an existing tag and trigger its pruning.
 
@@ -159,7 +159,7 @@ The allocator knows taken tags but not which root owns them. Re-adding the same 
 
 ### F14 · P1 · Merge silently conflates same IDs from different repositories
 
-**Evidence:** [merge_graphs](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:22), [second graph node suppression](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:132).
+**Evidence:** [merge_graphs](../crates/astria-napi/src/merge.rs:22), [second graph node suppression](../crates/astria-napi/src/merge.rs:132).
 
 IDs intentionally use repository-relative naming. Two unrelated roots with `src/index.ts::main` therefore share an ID. Merge keeps the first node and attaches edges from both graphs to it. This is unsafe for cross-repository merge, and conflicting versions are silently first-wins for same-repository inputs too.
 
@@ -167,7 +167,7 @@ IDs intentionally use repository-relative naming. Two unrelated roots with `src/
 
 ### F15 · P2 · Merge accumulates edges and has no atomic publication
 
-**Evidence:** [merge destination opening](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:31), [edge insertion](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:219).
+**Evidence:** [merge destination opening](../crates/astria-napi/src/merge.rs:31), [edge insertion](../crates/astria-napi/src/merge.rs:219).
 
 Merge opens an existing output database and appends every edge. The schema has no uniqueness constraint on logical edges. Repeating a merge increases duplicate edges and distorts degrees/clusters; a failure leaves a partial destination.
 
@@ -175,7 +175,7 @@ Merge opens an existing output database and appends every edge. The schema has n
 
 ### F16 · P2 · Merge drops metadata and produces an incomplete artifact directory
 
-**Evidence:** [node copy projection](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:96), [edge copy projection](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:190), [merge report write](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:44).
+**Evidence:** [node copy projection](../crates/astria-napi/src/merge.rs:96), [edge copy projection](../crates/astria-napi/src/merge.rs:190), [merge report write](../crates/astria-napi/src/merge.rs:44).
 
 Copied nodes omit signatures, copied edges omit context, and merge writes only a report after clustering. It does not generate `graph.json` or publication provenance. `status` explicitly treats a database without `graph.json` as incomplete. Lost edge context also removes derived-pass ownership information.
 
@@ -183,7 +183,7 @@ Copied nodes omit signatures, copied edges omit context, and merge writes only a
 
 ### F17 · P1 · Docker build omits required npm manifests
 
-**Evidence:** [Dockerfile](/C:/Nodesify/nodesify-graphify/Dockerfile:35).
+**Evidence:** [Dockerfile](../Dockerfile:35).
 
 The builder copies Cargo manifests, crates, packages, and scripts, but not the root `package.json` or `package-lock.json`. It later runs `npm ci` from `/build` and a workspace build. The root lockfile/workspace metadata is unavailable to those commands.
 
@@ -191,7 +191,7 @@ The builder copies Cargo manifests, crates, packages, and scripts, but not the r
 
 ### F18 · P2 · Viewer build writes to an unused asset location
 
-**Evidence:** [viewer build script](/C:/Nodesify/nodesify-graphify/packages/viewer/package.json:8), [embedded bundle](/C:/Nodesify/nodesify-graphify/crates/astria-export/src/export_html.rs:11).
+**Evidence:** [viewer build script](../packages/viewer/package.json:8), [embedded bundle](../crates/astria-export/src/export_html.rs:11).
 
 The viewer build writes `crates/astria-napi/src/assets/viewer.js`, while the exporter embeds `crates/astria-export/assets/viewer.js`. Building changed viewer source therefore does not update the shipped viewer. Main CI builds the CLI/native module without verifying this bundle's correspondence to source.
 
@@ -201,7 +201,7 @@ The viewer build writes `crates/astria-napi/src/assets/viewer.js`, while the exp
 
 ### F19 · P1 · Minified-text filtering is applied to binary documents/media
 
-**Evidence:** [discovery filtering](/C:/Nodesify/nodesify-graphify/crates/astria-detect/src/lib.rs:157), [heuristic](/C:/Nodesify/nodesify-graphify/crates/astria-core/src/security.rs:192).
+**Evidence:** [discovery filtering](../crates/astria-detect/src/lib.rs:157), [heuristic](../crates/astria-core/src/security.rs:192).
 
 The newline-density heuristic runs for every classified file, including binary files. For example, a sufficiently large WAV with a mostly zero-valued sampled prefix has no newlines and is classified as minified, then silently excluded before transcription. Binary format and prose layout are not reliable indicators of generated source.
 
@@ -209,7 +209,7 @@ The newline-density heuristic runs for every classified file, including binary f
 
 ### F20 · P1 · Semantic enrichment reads supported binary inputs as UTF-8
 
-**Evidence:** [Office/media extraction routes](/C:/Nodesify/nodesify-graphify/crates/astria-extract/src/engine.rs:98), [semantic raw reader](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/lib.rs:227), [failure abort](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/semantic_pass.rs:265).
+**Evidence:** [Office/media extraction routes](../crates/astria-extract/src/engine.rs:98), [semantic raw reader](../crates/astria-semantic/src/lib.rs:227), [failure abort](../crates/astria-napi/src/semantic_pass.rs:265).
 
 AST/document extraction converts Office/Workspace/media content, but semantic enrichment independently reads original files as UTF-8, except PDFs and images. DOCX/XLSX and successfully transcribed audio/video can then fail enrichment and abort core publication. Workspace shortcuts enrich the link wrapper rather than exported document content.
 
@@ -217,7 +217,7 @@ AST/document extraction converts Office/Workspace/media content, but semantic en
 
 ### F21 · P2 · Skipped external ingestion is not retried on unchanged runs
 
-**Evidence:** [uncached unavailable extraction](/C:/Nodesify/nodesify-graphify/crates/astria-extract/src/engine.rs:126), [media skip behavior](/C:/Nodesify/nodesify-graphify/crates/astria-extract/src/engine.rs:149), [needs_build condition](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/pipeline.rs:676), [manifest publication](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/graph_update.rs:115).
+**Evidence:** [uncached unavailable extraction](../crates/astria-extract/src/engine.rs:126), [media skip behavior](../crates/astria-extract/src/engine.rs:149), [needs_build condition](../crates/astria-napi/src/pipeline.rs:676), [manifest publication](../crates/astria-napi/src/graph_update.rs:115).
 
 Missing media tools/models or Workspace credentials produce empty uncached extractions, while the manifest still advances. A later unchanged pipeline run skips extraction altogether, so installing the dependency does not trigger the promised retry unless another build condition changes. Changed files with previously valid content can also lose that content during an unavailable run.
 
@@ -225,7 +225,7 @@ Missing media tools/models or Workspace credentials produce empty uncached extra
 
 ### F22 · P2 · Workspace documents are cached by shortcut bytes only
 
-**Evidence:** [file-hash cache](/C:/Nodesify/nodesify-graphify/crates/astria-extract/src/engine.rs:51), [Workspace cache hit](/C:/Nodesify/nodesify-graphify/crates/astria-extract/src/engine.rs:113).
+**Evidence:** [file-hash cache](../crates/astria-extract/src/engine.rs:51), [Workspace cache hit](../crates/astria-extract/src/engine.rs:113).
 
 Cloud document edits normally leave local `.gdoc`/`.gsheet`/`.gslides` shortcut bytes unchanged. Cached extraction therefore never notices remote edits, even when users request an ordinary update.
 
@@ -233,7 +233,7 @@ Cloud document edits normally leave local `.gdoc`/`.gsheet`/`.gslides` shortcut 
 
 ### F23 · P2 · Invalid LLM replies become successful cached empty results
 
-**Evidence:** [reply parser](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/prompt.rs:41), [OpenAI extraction](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/backend_openai.rs:165), [successful semantic cache](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/semantic_pass.rs:242).
+**Evidence:** [reply parser](../crates/astria-semantic/src/prompt.rs:41), [OpenAI extraction](../crates/astria-semantic/src/backend_openai.rs:165), [successful semantic cache](../crates/astria-napi/src/semantic_pass.rs:242).
 
 Missing reply text, malformed JSON, refusals, or truncated output become `SemanticExtraction::empty()` and are returned as success. The semantic cache then prevents an unchanged retry. Valid intentional empty output and failed parsing are indistinguishable.
 
@@ -241,7 +241,7 @@ Missing reply text, malformed JSON, refusals, or truncated output become `Semant
 
 ### F24 · P2 · The advertised hard LLM budget is only a post-response threshold
 
-**Evidence:** [budget check](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/enrichment.rs:94), [file-level check](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/lib.rs:199), [chunk loop](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/chunking.rs:66).
+**Evidence:** [budget check](../crates/astria-semantic/src/enrichment.rs:94), [file-level check](../crates/astria-semantic/src/lib.rs:199), [chunk loop](../crates/astria-semantic/src/chunking.rs:66).
 
 Workers check recorded usage before starting a file. Multiple workers can pass at once; a file can issue several chunk calls without another budget check. No input/output reservation is made, so configured spend can be exceeded by in-flight responses and subsequent chunks.
 
@@ -249,7 +249,7 @@ Workers check recorded usage before starting a file. Multiple workers can pass a
 
 ### F25 · P2 · Semantic HTTP retry/status handling does not match ureq behavior
 
-**Evidence:** [post_json](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/http.rs:27), [agent configuration](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/http.rs:73).
+**Evidence:** [post_json](../crates/astria-semantic/src/http.rs:27), [agent configuration](../crates/astria-semantic/src/http.rs:73).
 
 The agent retains ureq's default `http_status_as_error = true` (verified in the installed ureq 3.3.0 source). Thus HTTP 4xx/5xx take the generic error branch; the success branch's Retry-After parsing and non-retryable 4xx handling do not run. That retries authentication/validation failures and discards useful API errors. Independently, its status branch computes a 500-based millisecond backoff and then multiplies by 1,000; enabling that branch unchanged would cause 500/1,000/2,000-second waits without Retry-After.
 
@@ -257,7 +257,7 @@ The agent retains ureq's default `http_status_as_error = true` (verified in the 
 
 ### F26 · P2 · Semantic chunking silently truncates content and does not cap long lines
 
-**Evidence:** [split_chunks](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/chunking.rs:15), [eight-chunk limit](/C:/Nodesify/nodesify-graphify/crates/astria-semantic/src/chunking.rs:66).
+**Evidence:** [split_chunks](../crates/astria-semantic/src/chunking.rs:15), [eight-chunk limit](../crates/astria-semantic/src/chunking.rs:66).
 
 A single line larger than `MAX_CHUNK_CHARS` is never split. Inputs needing more than eight chunks silently discard the tail, but the resulting extraction is treated as complete and cached. Both can misrepresent coverage; long lines can exceed intended request size.
 
@@ -265,7 +265,7 @@ A single line larger than `MAX_CHUNK_CHARS` is never split. Inputs needing more 
 
 ### F27 · P2 · JSON export loses evidence provenance
 
-**Evidence:** [edge export projection](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/pipeline.rs:889).
+**Evidence:** [edge export projection](../crates/astria-napi/src/pipeline.rs:889).
 
 The current edge schema contains `source_line` and `context`, but `graph.json` exports neither. File consumers and JSON merges cannot preserve the line anchor or derived-pass ownership available in SQLite.
 
@@ -273,7 +273,7 @@ The current edge schema contains `source_line` and `context`, but `graph.json` e
 
 ### F28 · P2 · Exported artifacts can be torn or represent mixed snapshots
 
-**Evidence:** [report and graph writes](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/pipeline.rs:821), [JSON exporter](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/pipeline.rs:843), [HTML payload reads](/C:/Nodesify/nodesify-graphify/crates/astria-export/src/export_html.rs:165).
+**Evidence:** [report and graph writes](../crates/astria-napi/src/pipeline.rs:821), [JSON exporter](../crates/astria-napi/src/pipeline.rs:843), [HTML payload reads](../crates/astria-export/src/export_html.rs:165).
 
 JSON/HTML exporters read multiple tables without a shared read transaction, unlike query snapshots. A concurrent updater can publish between reads. Report and JSON files are written directly to final paths, allowing a concurrent reader or interrupted process to see truncated/inconsistent files. Core SQLite publication is atomic, but derived graph/artifact publication has a separate consistency boundary.
 
@@ -281,7 +281,7 @@ JSON/HTML exporters read multiple tables without a shared read transaction, unli
 
 ### F29 · P2 · Non-ASCII document titles can panic during filename creation
 
-**Evidence:** [derive_doc_name](/C:/Nodesify/nodesify-graphify/crates/astria-ingest/src/lib.rs:307).
+**Evidence:** [derive_doc_name](../crates/astria-ingest/src/lib.rs:307).
 
 The slug retains Unicode alphanumeric characters, then calls `String::truncate(80)`, which requires a UTF-8 character boundary. A title of 27 Chinese characters is 81 bytes; truncation at byte 80 splits a character and panics.
 
@@ -289,7 +289,7 @@ The slug retains Unicode alphanumeric characters, then calls `String::truncate(8
 
 ### F30 · P2 · URL classification uses the whole URL instead of parsed host/path
 
-**Evidence:** [classify_url](/C:/Nodesify/nodesify-graphify/crates/astria-ingest/src/lib.rs:45).
+**Evidence:** [classify_url](../crates/astria-ingest/src/lib.rs:45).
 
 Substring host checks can classify `https://example.com/x.com/...` as a tweet, and extension checks fail for `file.pdf?download=1` or `audio.mp3?token=...`. Those downloads then take text/webpage routes, damaging saved content and selecting the wrong integrations.
 
@@ -297,7 +297,7 @@ Substring host checks can classify `https://example.com/x.com/...` as a tweet, a
 
 ### F31 · P2 · Office compressed-size limits do not bound decompressed content
 
-**Evidence:** [DOCX ZIP part reading](/C:/Nodesify/nodesify-graphify/crates/astria-office/src/lib.rs:252), [XLSX range loading](/C:/Nodesify/nodesify-graphify/crates/astria-office/src/lib.rs:197).
+**Evidence:** [DOCX ZIP part reading](../crates/astria-office/src/lib.rs:252), [XLSX range loading](../crates/astria-office/src/lib.rs:197).
 
 DOCX reads an archive member into an unbounded String. XLSX loads worksheet ranges before applying output row/column caps. The discovery cap applies to compressed file bytes, so a small highly compressed input can allocate much larger content.
 
@@ -305,7 +305,7 @@ DOCX reads an archive member into an unbounded String. XLSX loads worksheet rang
 
 ### F32 · P2 · Watch mode misses supported file types and directory renames
 
-**Evidence:** [watch filters](/C:/Nodesify/nodesify-graphify/packages/astria-cli/src/commands/watch.ts:6), [rebuild callback](/C:/Nodesify/nodesify-graphify/packages/astria-cli/src/commands/watch.ts:36).
+**Evidence:** [watch filters](../packages/astria-cli/src/commands/watch.ts:6), [rebuild callback](../packages/astria-cli/src/commands/watch.ts:36).
 
 Watch listens to a small language subset, excluding Ruby, PHP, Kotlin, Markdown, manifests, ignore files, and many other ingested formats. Directory rename events with no extension are dropped, leaving old paths until a separate accepted event occurs. The synchronous native pipeline also blocks the event loop throughout rebuilding, delaying event/signal handling.
 
@@ -313,7 +313,7 @@ Watch listens to a small language subset, excluding Ruby, PHP, Kotlin, Markdown,
 
 ### F33 · P2 · Database decoding errors silently produce incomplete graphs
 
-**Evidence:** [query node loading](/C:/Nodesify/nodesify-graphify/crates/astria-query/src/store.rs:109), [merge row loading](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:119), [JSON export row loading](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/pipeline.rs:873).
+**Evidence:** [query node loading](../crates/astria-query/src/store.rs:109), [merge row loading](../crates/astria-napi/src/merge.rs:119), [JSON export row loading](../crates/astria-napi/src/pipeline.rs:873).
 
 Many authoritative graph reads use `filter_map(|r| r.ok())`. Corruption, type mismatches, or row-read errors drop records instead of failing. Queries/merges/exports then claim successful results without indicating omitted nodes or edges.
 
@@ -321,7 +321,7 @@ Many authoritative graph reads use `filter_map(|r| r.ok())`. Corruption, type mi
 
 ### F34 · P2 · Viewer navigation is incomplete for keyboard and screen-reader users
 
-**Evidence:** [search result rows](/C:/Nodesify/nodesify-graphify/packages/viewer/src/viewer.ts:754), [search keyboard handling](/C:/Nodesify/nodesify-graphify/packages/viewer/src/viewer.ts:783), [global keyboard handling](/C:/Nodesify/nodesify-graphify/packages/viewer/src/viewer.ts:1000).
+**Evidence:** [search result rows](../packages/viewer/src/viewer.ts:754), [search keyboard handling](../packages/viewer/src/viewer.ts:783), [global keyboard handling](../packages/viewer/src/viewer.ts:1000).
 
 Search results are clickable divs under a listbox without option semantics, focusability, or selection keyboard controls. Enter selects only the first match; graph neighborhood inspection remains pointer-driven. The canvas summary and zoom shortcuts provide a useful baseline, but do not provide equivalent navigation through the results/relationships.
 
@@ -329,7 +329,7 @@ Search results are clickable divs under a listbox without option semantics, focu
 
 ### F35 · P1 · Bolt handshake interprets version bytes incorrectly
 
-**Evidence:** [handshake](/C:/Nodesify/nodesify-graphify/crates/astria-bolt/src/lib.rs:117).
+**Evidence:** [handshake](../crates/astria-bolt/src/lib.rs:117).
 
 Bolt encodes minor then major in the final two bytes. The supposed 4.1 offer `0x00000401` encodes 1.4; the client then reads `picked[2]` as major, rejecting valid replies such as 3.0 or 4.1. Symmetric 4.4 hides this mistake. [Official Bolt handshake specification](https://neo4j.com/docs/bolt/current/bolt/handshake/).
 
@@ -337,7 +337,7 @@ Bolt encodes minor then major in the final two bytes. The supposed 4.1 offer `0x
 
 ### F36 · P1 · Bolt PULL encoding does not match negotiated protocol versions
 
-**Evidence:** [run/PULL encoding](/C:/Nodesify/nodesify-graphify/crates/astria-bolt/src/lib.rs:159).
+**Evidence:** [run/PULL encoding](../crates/astria-bolt/src/lib.rs:159).
 
 The client sends PULL with an integer field `-1`. Bolt 4+ requires an extra dictionary containing `n`; Bolt 3 uses fieldless PULL_ALL. The one-size message is valid for neither advertised shape, preventing live pushes against conforming servers. [Official Bolt message specification](https://neo4j.com/docs/bolt/current/bolt/message/).
 
@@ -349,27 +349,27 @@ These are recommendations supported by implementation structure, not additional 
 
 ### R01 · P2 · Restore TypeScript checking across the native interface
 
-[native.ts](/C:/Nodesify/nodesify-graphify/packages/astria-cli/src/native.ts:135) exposes `(...args: any[])` and an `any` binding despite [generated declarations](/C:/Nodesify/nodesify-graphify/packages/astria-cli/astria.node.d.ts). Use the generated API type for the binding and wrappers so argument order, optionality, results, and native surface changes are checked during compilation.
+[native.ts](../packages/astria-cli/src/native.ts:135) exposes `(...args: any[])` and an `any` binding despite [generated declarations](../packages/astria-cli/astria.node.d.ts). Use the generated API type for the binding and wrappers so argument order, optionality, results, and native surface changes are checked during compilation.
 
 ### R02 · P2 · Measure and reduce per-request whole-graph work
 
-[store.rs](/C:/Nodesify/nodesify-graphify/crates/astria-query/src/store.rs:66) loads all nodes/edges on each query. This provides freshness but incurs O(V+E) allocations per request; the HTTP transport multiplies those costs under concurrency. Establish latency/memory targets on representative large graphs, then share immutable snapshots keyed by the published generation or retrieve only needed graph slices. Preserve transaction-consistent reads.
+[store.rs](../crates/astria-query/src/store.rs:66) loads all nodes/edges on each query. This provides freshness but incurs O(V+E) allocations per request; the HTTP transport multiplies those costs under concurrency. Establish latency/memory targets on representative large graphs, then share immutable snapshots keyed by the published generation or retrieve only needed graph slices. Preserve transaction-consistent reads.
 
 ### R03 · P2 · Make release dependency resolution reproducible
 
-[ci.yml](/C:/Nodesify/nodesify-graphify/.github/workflows/ci.yml:73) and release/quality workflows use `npm install` rather than frozen lockfile installation. The comment explains nested installation and the napi version check, but that only checks one dependency, not the full resolved dependency tree. Use a lockfile-preserving installation with the required strategy; keep drift checks if still useful. Dependency update automation currently covers GitHub Actions only in [dependabot.yml](/C:/Nodesify/nodesify-graphify/.github/dependabot.yml:1); add planned npm/Cargo updates with the existing audit/build gates.
+[ci.yml](../.github/workflows/ci.yml:73) and release/quality workflows use `npm install` rather than frozen lockfile installation. The comment explains nested installation and the napi version check, but that only checks one dependency, not the full resolved dependency tree. Use a lockfile-preserving installation with the required strategy; keep drift checks if still useful. Dependency update automation currently covers GitHub Actions only in [dependabot.yml](../.github/dependabot.yml:1); add planned npm/Cargo updates with the existing audit/build gates.
 
 ### R04 · P2 · Separate production and development documentation deployment
 
-[docs.yml](/C:/Nodesify/nodesify-graphify/.github/workflows/docs.yml:7) deploys both `main` and `develop` to the same Pages destination and concurrency group. If develop is intended as preview work, it can replace public documentation before release. Reserve production deployment for the chosen release/main source and give development an explicit preview destination or build-only validation.
+[docs.yml](../.github/workflows/docs.yml:7) deploys both `main` and `develop` to the same Pages destination and concurrency group. If develop is intended as preview work, it can replace public documentation before release. Reserve production deployment for the chosen release/main source and give development an explicit preview destination or build-only validation.
 
 ### R05 · P3 · Remove obsolete compatibility paths according to project policy
 
-[env_var](/C:/Nodesify/nodesify-graphify/crates/astria-core/src/lib.rs:30), [migration command](/C:/Nodesify/nodesify-graphify/packages/astria-cli/src/commands/migrate.ts:1), and [merge schema fallback](/C:/Nodesify/nodesify-graphify/crates/astria-napi/src/merge.rs:183) still support old Graphify/environment/schema paths. The supplied instructions explicitly reject backward compatibility, fallbacks, and migrations. Decide the supported current format, remove obsolete branches and command/documentation references, and use a clear rebuild/error path. This is policy alignment; existing README promises must be updated with the implementation.
+[env_var](../crates/astria-core/src/lib.rs:30), [migration command](../packages/astria-cli/src/commands/migrate.ts:1), and [merge schema fallback](../crates/astria-napi/src/merge.rs:183) still support old Graphify/environment/schema paths. The supplied instructions explicitly reject backward compatibility, fallbacks, and migrations. Decide the supported current format, remove obsolete branches and command/documentation references, and use a clear rebuild/error path. This is policy alignment; existing README promises must be updated with the implementation.
 
 ### R06 · P3 · Bring architecture and support counts up to date
 
-[ARCHITECTURE.md](/C:/Nodesify/nodesify-graphify/ARCHITECTURE.md:7) and [README.md](/C:/Nodesify/nodesify-graphify/README.md:107) still describe 16 crates, while [Cargo.toml](/C:/Nodesify/nodesify-graphify/Cargo.toml:3) lists 20. Architecture's 25-language list also lags newly registered grammar modules. Generate support/count summaries from current manifests/registration instead of maintaining independent numbers. Keep the useful existing schema/language drift tooling and extend it to these overview claims.
+[ARCHITECTURE.md](../ARCHITECTURE.md:7) and [README.md](../README.md:107) still describe 16 crates, while [Cargo.toml](../Cargo.toml:3) lists 20. Architecture's 25-language list also lags newly registered grammar modules. Generate support/count summaries from current manifests/registration instead of maintaining independent numbers. Keep the useful existing schema/language drift tooling and extend it to these overview claims.
 
 ## Suggested implementation order
 

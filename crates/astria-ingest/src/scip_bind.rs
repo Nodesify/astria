@@ -13,11 +13,20 @@
 //! astria node, the edge is rewritten to it. Anything ambiguous or unknown
 //! keeps the heuristic result; a definition in a file that changed since
 //! indexing is left out of the map altogether.
+//!
+//! A definition the AST has no node for — an item a macro generated, or a
+//! helper the extractor keeps out of the graph — is synthesized from the
+//! index when a call binds to it: the node is created once, in the
+//! definition's file, with a `contains` edge, and its id starts with
+//! `macrogen_`. Nothing is synthesized speculatively: a definition no call
+//! reaches adds no node.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::scip_index::{path_key, OccurrenceRow, ScipDocument, ScipIndex, DEFINITION, IMPORT};
-use astria_extract::{ExtractedEdge, Extraction};
+use crate::scip_index::{
+    content_hash, path_key, OccurrenceRow, ScipDocument, ScipIndex, DEFINITION, IMPORT,
+};
+use astria_extract::{ExtractedEdge, ExtractedNode, Extraction};
 
 /// How far below a call's line the callee may sit.
 const LINE_WINDOW: u32 = 2;
@@ -48,13 +57,23 @@ pub struct BindStats {
     pub confirmed: usize,
     /// Heuristic bindings the index disagrees with. The index wins.
     pub conflicts: usize,
+    /// Type references (`uses` on a `type::` name) rewritten to the type's
+    /// definition.
+    #[serde(default)]
+    pub uses_bound: usize,
+    /// Callables the AST has no node for (macro-generated items, extraction
+    /// gaps) whose node was synthesized because a call bound to it.
+    #[serde(default)]
+    pub definitions_synthesized: usize,
 }
 
-/// Which edges the index may rewrite: unbound calls and heuristic bindings.
-/// EXTRACTED calls are certain, and an edge the index already bound is left
-/// alone, which makes a second pass idempotent.
+/// Which edges the index may rewrite: unbound calls and heuristic bindings,
+/// plus type references. The extractor records a type named in a signature,
+/// field or generic argument as a `uses` edge; the in-repo resolver may have
+/// bound it to a unique same-named type already, or left it unresolved.
 fn eligible(edge: &ExtractedEdge) -> bool {
-    edge.relation == "calls"
+    let relation = edge.relation == "calls" || edge.relation == "uses";
+    relation
         && (edge.confidence == "INFERRED"
             || (edge.confidence == "RESOLVED" && edge.confidence_score != Some(BOUND_SCORE)))
 }
@@ -117,13 +136,102 @@ fn definition_node(extraction: &Extraction, name: &str, line: u32) -> Option<Str
     }
 }
 
+/// The declaration that starts where the index says an occurrence's enclosing
+/// symbol starts: the nearest function, class or test within the tolerance.
+/// `None` when two are equally near or none is — attribution would be a guess.
+fn node_near(extraction: &Extraction, line: u32) -> Option<String> {
+    let mut best: Option<(u32, &str)> = None;
+    let mut tied = false;
+    for node in &extraction.nodes {
+        if !BINDABLE.contains(&node.node_type.as_str()) {
+            continue;
+        }
+        let Some(node_line) = node.source_line else {
+            continue;
+        };
+        let distance = node_line.abs_diff(line);
+        if distance > DEFINITION_LINE_TOLERANCE {
+            continue;
+        }
+        match best {
+            Some((best_distance, _)) if distance > best_distance => {}
+            Some((best_distance, id)) if distance == best_distance => {
+                if id != node.id.as_str() {
+                    tied = true;
+                }
+            }
+            _ => {
+                best = Some((distance, node.id.as_str()));
+                tied = false;
+            }
+        }
+    }
+    if tied {
+        None
+    } else {
+        best.map(|(_, id)| id.to_string())
+    }
+}
+
+/// Create the node for a callable the AST never saw — an item a macro
+/// generated — so a resolved call has a definition to point at. The id sits
+/// in a `macrogen_` namespace no AST rule produces, and a `contains` edge
+/// anchors the node in its file.
+fn synthesize_definition(
+    index: &ScipIndex,
+    symbol: u32,
+    relative_path: &str,
+    line: u32,
+    extraction: &mut Extraction,
+) -> Option<String> {
+    let name = index.display_name(symbol);
+    if name.is_empty() {
+        return None;
+    }
+    let file_node = extraction
+        .nodes
+        .iter()
+        .find(|node| node.node_type == "file")
+        .map(|node| node.id.clone())?;
+    // The index's relative path, not the absolute one: the id survives a move.
+    let digest = &content_hash(relative_path.as_bytes())[..12];
+    let base = format!("macrogen_{digest}::{name}");
+    let mut id = base.clone();
+    let mut suffix = 2;
+    while extraction.nodes.iter().any(|node| node.id == id) {
+        id = format!("{base}__{suffix}");
+        suffix += 1;
+    }
+    extraction.nodes.push(ExtractedNode {
+        id: id.clone(),
+        label: format!("{name}()"),
+        source_file: extraction.file_path.clone(),
+        source_line: Some(line),
+        docstring: None,
+        node_type: "function".into(),
+        signature: None,
+    });
+    extraction.edges.push(ExtractedEdge {
+        source: file_node,
+        target: id.clone(),
+        relation: "contains".into(),
+        confidence: "EXTRACTED".into(),
+        confidence_score: Some(1.0),
+        source_file: extraction.file_path.clone(),
+        source_line: Some(line),
+    });
+    Some(id)
+}
+
 /// The first same-named use at or below a call's line. Occurrences are
-/// sorted by line, so the first match is on the nearest line.
+/// sorted by line, so the first match is on the nearest line. A type
+/// reference is stamped on its own line, so `window` is 0 for one.
 fn nearest_use(
     index: &ScipIndex,
     document: &ScipDocument,
     line: u32,
     name: &str,
+    window: u32,
 ) -> Option<(usize, u32)> {
     let start = document
         .occurrences
@@ -131,7 +239,7 @@ fn nearest_use(
     document.occurrences[start..]
         .iter()
         .enumerate()
-        .take_while(|(_, occurrence)| occurrence.line <= line + LINE_WINDOW)
+        .take_while(|(_, occurrence)| occurrence.line <= line + window)
         .find(|(_, occurrence)| is_use(occurrence) && index.name(occurrence.symbol) == name)
         .map(|(offset, occurrence)| (start + offset, occurrence.line))
 }
@@ -189,6 +297,9 @@ pub fn bind(
         }
     }
     let mut target_of: HashMap<u32, String> = HashMap::new();
+    // Definitions the AST never saw, by symbol: where the index says they
+    // are. A node is created only if a call actually binds to one.
+    let mut unmapped: HashMap<u32, (usize, u32)> = HashMap::new();
     for (symbol, places) in definitions {
         let [(document, line)] = places[..] else {
             continue;
@@ -196,6 +307,8 @@ pub fn bind(
         let extraction = &extractions[extracted[document].expect("a fresh document is extracted")];
         if let Some(node) = definition_node(extraction, index.name(symbol), line) {
             target_of.insert(symbol, node);
+        } else if index.is_callable(symbol) {
+            unmapped.insert(symbol, (document, line));
         }
     }
     stats.symbols_mapped = target_of.len();
@@ -245,10 +358,17 @@ pub fn bind(
         let line = extractions[position].edges[edge_position]
             .source_line
             .expect("an eligible edge has a line");
-        let Some((offset, use_line)) = nearest_use(index, document, line, name) else {
+        // A call may name its callee on the next line of a chain; a type
+        // reference sits on its own line.
+        let window = if extractions[position].edges[edge_position].relation == "calls" {
+            LINE_WINDOW
+        } else {
+            0
+        };
+        let Some((offset, use_line)) = nearest_use(index, document, line, name, window) else {
             continue;
         };
-        let mut targets: HashSet<&str> = HashSet::new();
+        let mut targets: HashSet<String> = HashSet::new();
         let mut uses = 0;
         let mut mapped = 0;
         for occurrence in &document.occurrences[offset..] {
@@ -259,9 +379,35 @@ pub fn bind(
                 continue;
             }
             uses += 1;
-            if let Some(target) = target_of.get(&occurrence.symbol) {
+            let known = target_of.get(&occurrence.symbol).cloned();
+            let target = match known {
+                Some(target) => Some(target),
+                None => {
+                    unmapped.get(&occurrence.symbol).copied().and_then(
+                        |(place_document, place_line)| {
+                            let extraction_index =
+                                extracted[place_document].expect("a fresh document is extracted");
+                            let created = synthesize_definition(
+                                index,
+                                occurrence.symbol,
+                                &index.documents[place_document].relative_path,
+                                place_line,
+                                &mut extractions[extraction_index],
+                            );
+                            if let Some(id) = &created {
+                                // One node per symbol: a second use on this
+                                // line, or on a later one, reuses it.
+                                target_of.insert(occurrence.symbol, id.clone());
+                                stats.definitions_synthesized += 1;
+                            }
+                            created
+                        },
+                    )
+                }
+            };
+            if let Some(target) = target {
                 mapped += 1;
-                targets.insert(target.as_str());
+                targets.insert(target);
             }
         }
         // Every use of the name on that line has to be one known definition.
@@ -282,13 +428,87 @@ pub fn bind(
             edge.target = target;
             edge.confidence = "RESOLVED".into();
             edge.confidence_score = Some(BOUND_SCORE);
-            stats.calls_bound += 1;
+            if edge.relation == "calls" {
+                stats.calls_bound += 1;
+            } else {
+                stats.uses_bound += 1;
+            }
         } else if edge.target == target {
             stats.confirmed += 1;
         } else {
             edge.target = target;
             edge.confidence_score = Some(BOUND_SCORE);
             stats.conflicts += 1;
+        }
+    }
+
+    // Type references the extractor dropped — no unique same-named type to
+    // resolve them to — are still in the index. Attribute each to the
+    // declaration the index says encloses it, unless a call or an existing
+    // `uses` edge already represents the same reference.
+    for (document_index, document) in index.documents.iter().enumerate() {
+        if !fresh[document_index] {
+            continue;
+        }
+        let Some(extraction_index) = extracted[document_index] else {
+            continue;
+        };
+        let extraction = &mut extractions[extraction_index];
+        for occurrence in &document.occurrences {
+            if !is_use(occurrence) {
+                continue;
+            }
+            let Some(target) = target_of.get(&occurrence.symbol).cloned() else {
+                continue;
+            };
+            let line = occurrence.line;
+            let name = index.name(occurrence.symbol);
+            // The callee of a call is not a type reference: its `calls` edge
+            // already names the definition.
+            let called = extraction.edges.iter().any(|edge| {
+                edge.relation == "calls"
+                    && edge
+                        .source_line
+                        .is_some_and(|at| at <= line && at.saturating_add(LINE_WINDOW) >= line)
+                    && callee(edge).eq_ignore_ascii_case(name)
+            });
+            if called {
+                continue;
+            }
+            // An import path is not a reference from the body.
+            if extraction
+                .edges
+                .iter()
+                .any(|edge| edge.relation == "imports" && edge.source_line == Some(line))
+            {
+                continue;
+            }
+            // Already represented, including by a heuristic binding that
+            // named the same target.
+            if extraction.edges.iter().any(|edge| {
+                edge.relation == "uses" && edge.source_line == Some(line) && edge.target == target
+            }) {
+                continue;
+            }
+            let Some(enclosing) = occurrence
+                .enclosing_line
+                .and_then(|at| node_near(extraction, at))
+            else {
+                continue;
+            };
+            if enclosing == target {
+                continue;
+            }
+            extraction.edges.push(ExtractedEdge {
+                source: enclosing,
+                target,
+                relation: "uses".into(),
+                confidence: "RESOLVED".into(),
+                confidence_score: Some(BOUND_SCORE),
+                source_file: extraction.file_path.clone(),
+                source_line: Some(line),
+            });
+            stats.uses_bound += 1;
         }
     }
     stats
@@ -806,6 +1026,116 @@ impl Other {
                 .iter()
                 .any(|(target, _, score)| target == &function && *score == Some(BOUND_SCORE)),
             "{returned:?}"
+        );
+    }
+
+    #[test]
+    fn a_macro_generated_definition_gets_a_node_when_a_call_binds_to_it() {
+        // The call site is in the AST, the definition is not: the compiler
+        // generated it from a macro body. The index names it, so the call has
+        // a definition to bind to — the node is synthesized once.
+        let (dir, mut extractions) = project(&[
+            (
+                "src/lib.rs",
+                "mod generated;\n\nfn run() -> u32 {\n    let widget = make_widget();\n    widget.measure()\n}\n",
+            ),
+            (
+                "src/generated.rs",
+                "macro_rules! impl_widget {\n    () => {\n        impl Widget {\n            pub fn measure(&self) -> u32 { 1 }\n        }\n    };\n}\n\npub struct Widget;\nimpl_widget!();\n",
+            ),
+        ]);
+        let index = built_index(
+            dir.path(),
+            vec![
+                (
+                    "src/lib.rs",
+                    vec![reference(5, &rust("generated/Widget#measure()."))],
+                ),
+                (
+                    "src/generated.rs",
+                    vec![definition(4, &rust("generated/Widget#measure()."))],
+                ),
+            ],
+        );
+        let stats = bind(&index, &mut extractions, &disk_hashes());
+        assert_eq!(stats.definitions_synthesized, 1, "{stats:?}");
+        assert_eq!(stats.calls_bound, 1, "{stats:?}");
+        assert_eq!(
+            stats.symbols_mapped, 0,
+            "the AST had no node to map: {stats:?}"
+        );
+
+        let lib = &extractions[0];
+        let run = node_at(lib, "run()", 3);
+        let measure = calls_from(lib, &run, 5);
+        assert_eq!(measure.len(), 1, "{measure:?}");
+        let (target, confidence, score) = &measure[0];
+        assert!(target.starts_with("macrogen_"), "{target}");
+        assert_eq!(
+            (confidence.as_str(), *score),
+            ("RESOLVED", Some(BOUND_SCORE))
+        );
+
+        // The node lives in the definition's file, anchored by `contains`.
+        let generated = &extractions[1];
+        let node = generated
+            .nodes
+            .iter()
+            .find(|node| &node.id == target)
+            .unwrap_or_else(|| panic!("no synthesized node {target}"));
+        assert_eq!(
+            (node.label.as_str(), node.node_type.as_str()),
+            ("measure()", "function")
+        );
+        assert_eq!(node.source_line, Some(4));
+        assert!(generated.edges.iter().any(|edge| {
+            edge.relation == "contains" && &edge.target == target && edge.confidence == "EXTRACTED"
+        }));
+
+        // A second pass finds the node it made and adds nothing.
+        let snapshot = generated.nodes.len();
+        let again = bind(&index, &mut extractions, &disk_hashes());
+        assert_eq!(again.definitions_synthesized, 0, "{again:?}");
+        assert_eq!(extractions[1].nodes.len(), snapshot);
+    }
+
+    #[test]
+    fn a_type_reference_binds_to_the_type_its_index_names() {
+        // A signature names a type; the extractor records that as a `uses`
+        // edge. Two files define `Shape`, so the name alone cannot pick one;
+        // the edge is left as the extractor wrote it and the index says which
+        // type the reference is.
+        let (dir, mut extractions) = project(&[
+            (
+                "src/lib.rs",
+                "mod a;\nmod b;\n\nfn area(shape: &Shape) -> u32 {\n    0\n}\n",
+            ),
+            ("src/a.rs", "pub struct Shape;\n"),
+            ("src/b.rs", "pub struct Shape;\n"),
+        ]);
+        let index = built_index(
+            dir.path(),
+            vec![
+                ("src/lib.rs", vec![reference(4, &rust("a/Shape#"))]),
+                ("src/a.rs", vec![definition(1, &rust("a/Shape#"))]),
+            ],
+        );
+        let area = node_at(&extractions[0], "area()", 4);
+        let stats = bind(&index, &mut extractions, &disk_hashes());
+        assert_eq!(stats.uses_bound, 1, "{stats:?}");
+        assert_eq!(stats.calls_bound, 0, "{stats:?}");
+        let lib = &extractions[0];
+        let shape = node_at(&extractions[1], "Shape", 1);
+        let uses: Vec<_> = lib
+            .edges
+            .iter()
+            .filter(|edge| edge.relation == "uses" && edge.source == area)
+            .collect();
+        assert!(
+            uses.iter().any(|edge| edge.target == shape
+                && edge.confidence == "RESOLVED"
+                && edge.confidence_score == Some(BOUND_SCORE)),
+            "{uses:?}"
         );
     }
 }

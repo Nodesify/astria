@@ -10,7 +10,7 @@ use astria_core::{AstriaError, Result};
 use astria_extract::Extraction;
 use astria_ingest::scip_bind::{self, BindStats};
 use astria_ingest::scip_index::content_hash;
-use astria_ingest::scip_run::{self, ProducedIndex, RunOptions, Toolchain};
+use astria_ingest::scip_run::{self, ExternalIndexer, ProducedIndex, RunOptions, Toolchain};
 use astria_ingest::scip_store::{self, RegisteredIndex};
 use rusqlite::Connection;
 
@@ -68,20 +68,29 @@ fn stage_with(
     }
 }
 
+/// The `[scip]` section of the project's `.astria.toml`, when there is one.
+fn scip_table(root: &Path) -> Option<toml::Table> {
+    let text = std::fs::read_to_string(root.join(".astria.toml")).ok()?;
+    let parsed = text.parse::<toml::Table>().ok()?;
+    parsed.get("scip")?.as_table().cloned()
+}
+
 /// `[scip] auto` from the project's `.astria.toml`, off unless set.
 fn auto_enabled(root: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(root.join(".astria.toml")) else {
-        return false;
-    };
-    text.parse::<toml::Table>()
-        .ok()
-        .and_then(|parsed| {
-            parsed
-                .get("scip")
-                .and_then(|section| section.get("auto"))
-                .and_then(toml::Value::as_bool)
-        })
+    scip_table(root)
+        .and_then(|section| section.get("auto").and_then(toml::Value::as_bool))
         .unwrap_or(false)
+}
+
+/// The external indexer `.astria.toml` selects (`[scip] indexer`), for a
+/// directory that has no Cargo.toml or tsconfig.json. Only the known
+/// indexers are accepted; an arbitrary command line is never run.
+fn selected_indexer(root: &Path) -> Option<ExternalIndexer> {
+    let name = scip_table(root)?
+        .get("indexer")
+        .and_then(toml::Value::as_str)
+        .map(str::to_string)?;
+    ExternalIndexer::from_name(&name)
 }
 
 /// Index again every registered index whose files changed since it was made.
@@ -101,7 +110,12 @@ fn refresh(
         let dir = index.root(root);
         let toolchain =
             Toolchain::detect(&dir).filter(|toolchain| toolchain.family() == index.meta.family);
-        let Some(toolchain) = toolchain else {
+        let external =
+            selected_indexer(root).filter(|indexer| indexer.family() == index.meta.family);
+        let Some(name) = toolchain
+            .map(Toolchain::family)
+            .or_else(|| external.map(ExternalIndexer::family))
+        else {
             eprintln!(
                 "warning: [scip] auto cannot refresh the {} index of {}: \
                  run `astria scip` for that directory",
@@ -111,11 +125,15 @@ fn refresh(
             continue;
         };
         eprintln!(
-            "[astria] scip: {stale} indexed file(s) changed under {}; running {} again",
+            "[astria] scip: {stale} indexed file(s) changed under {}; running {name} again",
             dir.display(),
-            toolchain.family()
         );
-        let fresh = generate(&dir, toolchain).and_then(|produced| {
+        let produced = match (toolchain, external) {
+            (Some(toolchain), _) => generate(&dir, toolchain),
+            (None, Some(indexer)) => scip_run::generate_external(&dir, indexer, &scip_run::on_path),
+            (None, None) => unreachable!("one indexer was found above"),
+        };
+        let fresh = produced.and_then(|produced| {
             scip_store::register(
                 root,
                 astria_dir,
@@ -165,14 +183,29 @@ impl Stage {
             let current = |path: &Path| std::fs::read(path).ok().map(|bytes| content_hash(&bytes));
             let stats = scip_bind::bind(&index, extractions, &current);
             if stats.documents_used > 0 {
+                let synthesized = if stats.definitions_synthesized > 0 {
+                    format!(
+                        ", synthesized {} definition(s) the AST had no node for",
+                        stats.definitions_synthesized
+                    )
+                } else {
+                    String::new()
+                };
+                let references = if stats.uses_bound > 0 {
+                    format!(", bound {} type reference(s)", stats.uses_bound)
+                } else {
+                    String::new()
+                };
                 eprintln!(
                     "[astria] scip: {} {} bound {} call(s) to their definitions, corrected {} \
-                     heuristic binding(s), {} file(s) changed since indexing",
+                     heuristic binding(s), {} file(s) changed since indexing{}{}",
                     index.tool,
                     index.version,
                     stats.calls_bound,
                     stats.conflicts,
-                    stats.stale_documents
+                    stats.stale_documents,
+                    synthesized,
+                    references
                 );
             }
             bindings.insert(registered.id.clone(), stats);
@@ -249,18 +282,22 @@ pub(crate) fn register(
     request: Request,
 ) -> Result<Registration> {
     let produced = match request {
-        Request::Generate { dir, download } => {
-            let toolchain = Toolchain::detect(&dir).ok_or_else(|| {
-                AstriaError::Graph(format!(
-                    "no Cargo.toml or tsconfig.json in {} — `astria scip` runs rust-analyzer for \
-                     a crate and scip-typescript for a project with a tsconfig.json. A JavaScript \
-                     project needs one first (astria does not write it); any project can register \
-                     an index made elsewhere with --import",
-                    dir.display()
-                ))
-            })?;
-            scip_run::generate(&dir, toolchain, &RunOptions { download })?
-        }
+        Request::Generate { dir, download } => match Toolchain::detect(&dir) {
+            Some(toolchain) => scip_run::generate(&dir, toolchain, &RunOptions { download })?,
+            None => match selected_indexer(project) {
+                Some(indexer) => scip_run::generate_external(&dir, indexer, &scip_run::on_path)?,
+                None => {
+                    return Err(AstriaError::Graph(format!(
+                        "no Cargo.toml or tsconfig.json in {} — `astria scip` runs rust-analyzer \
+                         for a crate and scip-typescript for a project with a tsconfig.json. A \
+                         JavaScript project needs one first (astria does not write it); a Go, Java \
+                         or C/C++ project can select `[scip] indexer` in .astria.toml, and any \
+                         project can register an index made elsewhere with --import",
+                        dir.display()
+                    )));
+                }
+            },
+        },
         Request::Import { file, dir } => scip_run::import(&file, dir.as_deref())?,
     };
     let (registered, replaced) = scip_store::register(
@@ -460,6 +497,26 @@ mod tests {
         assert!(!auto_enabled(root));
         std::fs::write(root.join(".astria.toml"), "scip = [broken").unwrap();
         assert!(!auto_enabled(root));
+    }
+
+    #[test]
+    fn the_config_selects_only_a_known_external_indexer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(selected_indexer(root), None);
+        std::fs::write(
+            root.join(".astria.toml"),
+            "[scip]\nindexer = \"scip-java\"\n",
+        )
+        .unwrap();
+        assert_eq!(selected_indexer(root), Some(ExternalIndexer::ScipJava));
+        // A command line is not an indexer name: nothing is executed.
+        std::fs::write(
+            root.join(".astria.toml"),
+            "[scip]\nindexer = \"bash -c rm -rf /\"\n",
+        )
+        .unwrap();
+        assert_eq!(selected_indexer(root), None);
     }
 
     #[test]

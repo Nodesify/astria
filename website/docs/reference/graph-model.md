@@ -28,6 +28,8 @@ A node also carries a `label`, a `node_type`, source location (`source_file` + `
 | `mcp_server` / `mcp_command` / `mcp_package` / `env_var` | MCP config ingest | Servers declared in `.mcp.json`, `mcp_servers.json`, `claude_desktop_config.json` (env **names** only, never values) |
 | `concept` / `entity` / `code` | LLM semantic enrichment | Concept nodes produced from docs/papers/images when an LLM backend is configured (see [Semantic enrichment](../guides/semantic-enrichment)) |
 
+A registered compiler index (`astria scip`) may add a `function` node for a callable the AST cannot represent — a macro-generated item, or a helper the extractor keeps out of the graph. The node is created only when a call resolves to that definition: its id starts with `macrogen_`, its `source_file`/`source_line` are the definition occurrence, and a `contains` edge anchors it in its file. A definition no call reaches adds no node.
+
 ## Relations
 
 | Relation | Meaning | Provenance |
@@ -35,7 +37,7 @@ A node also carries a `label`, a `node_type`, source location (`source_file` + `
 | `calls` | A calls B. The callee binds by name, or in Rust through the module layout (`crate::`, `self::`, `super::`, a workspace crate name, a `pub use` re-export); with a registered compiler index (`astria scip`) it binds to the definition the index names | RESOLVED when the callee binds to exactly one definition (0.85 by name, 0.9 through a compiler index); INFERRED when it cannot resolve (the call site is extracted either way) |
 | `contains` | File/class contains symbol | EXTRACTED |
 | `imports` | Import/require/use between files, including barrel re-exports (`export … from`) and side-effect imports (`import 'x'`). A NodeNext `.js`/`.jsx` specifier binds to the TypeScript source it is compiled from | RESOLVED for name-derived file endpoints; EXTRACTED for already structural-ID endpoints |
-| `uses` | Identifier usage within a body | EXTRACTED |
+| `uses` | Identifier usage within a body, and a type named in a signature, field or generic argument (a `type::` name until bound) | EXTRACTED for identifier usage; RESOLVED (score 0.9) when a registered compiler index names the type's definition |
 | `references` | Node mentions a `reference` literal, or a memory document cites a node (from `save-result`, which inserts the doc as a document node immediately) | EXTRACTED |
 | `depends_on` | Document-level dependency (e.g. memory docs citing files) | EXTRACTED |
 | `crate_depends_on` | Cargo workspace/path dependency (honors `package =` renames, `workspace = true`) | EXTRACTED |

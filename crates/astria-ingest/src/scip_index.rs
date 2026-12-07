@@ -26,6 +26,10 @@ pub struct OccurrenceRow {
     pub roles: i32,
     /// Index into [`ScipIndex::symbol`].
     pub symbol: u32,
+    /// 1-based line where the symbol enclosing this occurrence starts, when
+    /// the index records it. The binder uses it to attribute a type
+    /// reference to the declaration that names it.
+    pub enclosing_line: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +127,13 @@ fn start_line(occurrence: &Occurrence) -> Option<u32> {
     usize::try_from(line).ok().map(|line| line as u32 + 1)
 }
 
+/// The 1-based start line of the symbol that encloses an occurrence, when the
+/// index records it (SCIP's `enclosing_range`).
+fn enclosing_line(occurrence: &Occurrence) -> Option<u32> {
+    let line = *occurrence.enclosing_range.first()?;
+    usize::try_from(line).ok().map(|line| line as u32 + 1)
+}
+
 /// A document path the index can be trusted with: relative, `/`-separated,
 /// and free of `..`, so joining it to the index root stays inside it.
 fn safe_relative_path(relative: &str) -> bool {
@@ -187,6 +198,7 @@ impl ScipIndex {
                     line,
                     roles: occurrence.symbol_roles,
                     symbol,
+                    enclosing_line: enclosing_line(occurrence),
                 });
             }
             occurrences.sort_by_key(|occurrence| occurrence.line);
@@ -244,6 +256,18 @@ impl ScipIndex {
     /// The lowercased name a call site spells for a symbol.
     pub fn name(&self, symbol: u32) -> &str {
         &self.names[symbol as usize]
+    }
+
+    /// The name in a symbol's last descriptor, in its original case.
+    pub fn display_name(&self, symbol: u32) -> String {
+        last_name(self.symbol(symbol))
+    }
+
+    /// Whether the symbol's last descriptor is a callable (`name().`), as
+    /// opposed to a type (`name#`) or a term (`name.`). Only a callable is
+    /// worth synthesizing a node for: a call can bind to it.
+    pub fn is_callable(&self, symbol: u32) -> bool {
+        self.symbol(symbol).ends_with("().")
     }
 
     pub fn occurrence_count(&self) -> usize {
@@ -441,6 +465,8 @@ pub(crate) mod test_support {
                     end_character: 8,
                     ..Default::default()
                 }));
+                // The declaration this occurrence sits in starts on its line.
+                occurrence.enclosing_range = vec![line as i32 - 1, 0, line as i32 - 1, 1];
                 document.occurrences.push(occurrence);
             }
             index_documents.push(document);

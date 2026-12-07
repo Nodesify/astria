@@ -4,6 +4,32 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [1.10.0] — 2026-12-07
+
+- `astria scip`: a call the compiler resolves to a definition the AST has no
+  node for — an item a macro generated, or a helper the extractor keeps out
+  of the graph — now gets that definition node instead of staying `INFERRED`.
+  The node is created once, in the definition's file, anchored by a
+  `contains` edge, with an id in a `macrogen_` namespace no AST rule produces;
+  nothing is synthesized for a definition no call reaches. The binding
+  statistics (`astria scip --list`, `astria status`, `_meta`) gain
+  `definitionsSynthesized`. Functions a macro generated, which the AST never
+  sees, are the main case.
+- `astria scip`: type references bind to the type's definition. Where the
+  index records the symbol enclosing an occurrence, a `uses` edge is created
+  from that declaration to the type (`RESOLVED`, score 0.9); a `uses` edge
+  the extractor recorded is rewritten or confirmed the same way, and a call
+  is never duplicated as a type reference. The statistics gain `usesBound`.
+  An index that records no enclosing symbol for an occurrence (rust-analyzer
+  does this for some top-level occurrences) leaves that reference as it was.
+- `astria scip` runs a known external indexer for a project without a
+  `Cargo.toml` or `tsconfig.json`: `[scip] indexer = "scip-go"` (or
+  `scip-java`, `scip-clang`) in `.astria.toml` selects it by name, and
+  `astria scip` or a stale index under `[scip] auto` runs it with
+  `--output <file>`. Only those names are accepted — the configuration never
+  runs an arbitrary command line — and a missing tool reports its install
+  hint. Projects that need another indexer keep `--import`.
+
 ## [1.9.1] — 2026-12-06
 
 - Rust: a turbofish call (`serde_json::from_str::<Meta>(text)`) names the
@@ -1037,3 +1063,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.9.0]: https://github.com/Nodesify/astria/compare/v1.8.0...v1.9.0
 
 [1.9.1]: https://github.com/Nodesify/astria/compare/v1.9.0...v1.9.1
+
+[1.10.0]: https://github.com/Nodesify/astria/compare/v1.9.1...v1.10.0

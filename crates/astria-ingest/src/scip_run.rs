@@ -174,9 +174,20 @@ fn generate_bounded(
     if !run.status.success() {
         return Err(failed(what, &run));
     }
+    finish(&dir, &output, what, toolchain.family(), started)
+}
+
+/// Read, parse and seal what an indexer just wrote.
+fn finish(
+    dir: &Path,
+    output: &Path,
+    what: &str,
+    family: &str,
+    started: Instant,
+) -> Result<ProducedIndex> {
     let bytes =
-        std::fs::read(&output).map_err(|_| AstriaError::Graph(format!("{what} wrote no index")))?;
-    let mut index = ScipIndex::parse(&bytes, &dir, &output)?;
+        std::fs::read(output).map_err(|_| AstriaError::Graph(format!("{what} wrote no index")))?;
+    let mut index = ScipIndex::parse(&bytes, dir, output)?;
     if index.documents.is_empty() {
         return Err(AstriaError::Graph(format!(
             "{what} indexed no files — check the project's include and exclude settings"
@@ -186,9 +197,110 @@ fn generate_bounded(
     Ok(ProducedIndex {
         bytes,
         index,
-        family: toolchain.family().to_string(),
+        family: family.to_string(),
         seconds: started.elapsed().as_secs(),
     })
+}
+
+/// Indexers for languages whose projects astria does not build itself. They
+/// are chosen by name in `.astria.toml` (`[scip] indexer`), never by an
+/// arbitrary command line: the program and its arguments are literals here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalIndexer {
+    ScipGo,
+    ScipJava,
+    ScipClang,
+}
+
+impl ExternalIndexer {
+    /// The name `.astria.toml` selects.
+    pub fn from_name(name: &str) -> Option<ExternalIndexer> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "scip-go" => Some(ExternalIndexer::ScipGo),
+            "scip-java" => Some(ExternalIndexer::ScipJava),
+            "scip-clang" => Some(ExternalIndexer::ScipClang),
+            _ => None,
+        }
+    }
+
+    pub fn family(self) -> &'static str {
+        match self {
+            ExternalIndexer::ScipGo => "scip-go",
+            ExternalIndexer::ScipJava => "scip-java",
+            ExternalIndexer::ScipClang => "scip-clang",
+        }
+    }
+
+    fn program(self) -> &'static str {
+        self.family()
+    }
+
+    /// Arguments before `--output <file>`, which the runner appends.
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            ExternalIndexer::ScipGo | ExternalIndexer::ScipJava => &["index"],
+            // clang has no `index` subcommand; it reads a compilation
+            // database from the working directory.
+            ExternalIndexer::ScipClang => &["--compdb-path", "compile_commands.json"],
+        }
+    }
+
+    fn limit(self) -> Duration {
+        CUSTOM_LIMIT
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            ExternalIndexer::ScipGo => {
+                "install it with `go install github.com/sourcegraph/scip-go/cmd/scip-go@latest`"
+            }
+            ExternalIndexer::ScipJava => {
+                "install it with `coursier install scip-java` (or from its releases)"
+            }
+            ExternalIndexer::ScipClang => {
+                "download a release from https://github.com/sourcegraph/scip-clang"
+            }
+        }
+    }
+}
+
+/// An indexer run may take minutes; a foreign toolchain is given the widest
+/// bound astria applies.
+pub const CUSTOM_LIMIT: Duration = Duration::from_secs(60 * 30);
+
+/// Run one of the named external indexers against `dir`.
+pub fn generate_external(
+    dir: &Path,
+    indexer: ExternalIndexer,
+    lookup: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<ProducedIndex> {
+    let dir = absolute_dir(dir)?;
+    if !dir.is_dir() {
+        return Err(AstriaError::Graph(format!(
+            "{} is not a directory",
+            dir.display()
+        )));
+    }
+    let program = lookup(indexer.program()).ok_or_else(|| {
+        AstriaError::Graph(format!(
+            "`{}` is not installed — {}",
+            indexer.program(),
+            indexer.hint()
+        ))
+    })?;
+    let workspace = tempfile::tempdir()?;
+    let output = workspace.path().join("index.scip");
+    let log = workspace.path().join("stderr.log");
+    let what = format!("`{}`", indexer.program());
+    let mut command = Command::new(program);
+    command.args(indexer.args()).arg("--output").arg(&output);
+    command.current_dir(&dir);
+    let started = Instant::now();
+    let run = bounded_status(&mut command, &log, indexer.limit(), &what)?;
+    if !run.status.success() {
+        return Err(failed(&what, &run));
+    }
+    finish(&dir, &output, &what, indexer.family(), started)
 }
 
 /// An index made elsewhere, ready to register. Its documents are relative
@@ -791,6 +903,43 @@ mod tests {
         .unwrap();
         assert_eq!(import(&file, None).unwrap().family, "go-indexer-v2");
         assert!(import(&root.join("missing.scip"), None).is_err());
+    }
+
+    #[test]
+    fn an_external_indexer_runs_its_known_command() {
+        let (_dir, root, fixture) = project();
+        let tools = root.join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        // `scip-go index --output <file>`: the file is the third argument.
+        copying_tool(&tools, "scip-go", &fixture, 3);
+        let produced = generate_external(&root, ExternalIndexer::ScipGo, &in_dir(tools)).unwrap();
+        assert_eq!(produced.family, "scip-go");
+        assert_eq!(produced.index.root, root);
+        assert_eq!(produced.index.documents.len(), 1);
+        assert_eq!(produced.bytes, std::fs::read(&fixture).unwrap());
+    }
+
+    #[test]
+    fn an_unknown_external_indexer_name_is_rejected() {
+        assert_eq!(
+            ExternalIndexer::from_name("scip-go"),
+            Some(ExternalIndexer::ScipGo)
+        );
+        assert_eq!(
+            ExternalIndexer::from_name(" SCIP-JAVA "),
+            Some(ExternalIndexer::ScipJava)
+        );
+        assert_eq!(ExternalIndexer::from_name("bash -c rm -rf"), None);
+    }
+
+    #[test]
+    fn a_missing_external_indexer_says_how_to_install_it() {
+        let (_dir, root, _fixture) = project();
+        let error = generate_external(&root, ExternalIndexer::ScipGo, &never)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`scip-go` is not installed"), "{error}");
+        assert!(error.contains("go install"), "{error}");
     }
 
     #[test]

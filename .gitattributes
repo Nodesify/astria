@@ -8,6 +8,3 @@
 # checkout a CRLF bundle, and exports from a Windows build would differ from
 # the exports of every other platform.
 crates/astria-export/assets/viewer.js linguist-generated=true -diff text eol=lf
-
-# Preserve historical evaluation artifacts and their recorded input hashes.
-medium/evidence/2026-10-06/** -text

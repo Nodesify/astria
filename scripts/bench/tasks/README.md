@@ -21,7 +21,7 @@ repository that contains the example commit, first build the candidate CLI/nativ
 artifact, then invoke the explicit setup command:
 
 ```powershell
-node scripts/bench/tasks/prepare.mjs scripts/bench/tasks/manifest.example.json C:/Nodesify/nodesify-graphify C:/eval/new-run-001 C:/Nodesify/nodesify-graphify/packages/astria-cli/dist/index.js C:/Nodesify/nodesify-graphify/packages/astria-cli/dist/astria.node --prepare
+node scripts/bench/tasks/prepare.mjs scripts/bench/tasks/manifest.example.json <repo> C:/eval/new-run-001 <repo>/packages/astria-cli/dist/index.js <repo>/packages/astria-cli/dist/astria.node --prepare
 node scripts/bench/tasks/run.mjs C:/eval/new-run-001/manifest.json
 ```
 

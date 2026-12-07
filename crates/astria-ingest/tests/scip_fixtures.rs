@@ -145,6 +145,8 @@ fn rust_analyzer_index_binds_each_area_to_its_own_impl() {
             calls_bound: 4,
             confirmed: 1,
             conflicts: 0,
+            uses_bound: 0,
+            definitions_synthesized: 0,
         }
     );
 
@@ -193,6 +195,8 @@ fn scip_typescript_index_binds_calls_the_heuristic_leaves_open() {
             calls_bound: 2,
             confirmed: 3,
             conflicts: 0,
+            uses_bound: 0,
+            definitions_synthesized: 0,
         }
     );
 
@@ -240,6 +244,8 @@ fn a_changed_file_is_left_alone_until_it_is_indexed_again() {
             calls_bound: 4,
             confirmed: 1,
             conflicts: 0,
+            uses_bound: 0,
+            definitions_synthesized: 0,
         }
     );
 }
@@ -249,7 +255,7 @@ fn binding_twice_binds_nothing_more() {
     let (_dir, index, mut extractions) = project("rust");
     bind(&index, &mut extractions, &current);
     let again = bind(&index, &mut extractions, &current);
-    // The heuristic binding the index confirms stays at 0.85, so it is
+    // The heuristic bindings the index confirms stay at 0.85, so they are
     // confirmed again; what the index bound itself is left alone.
     assert_eq!(
         again,

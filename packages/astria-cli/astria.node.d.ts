@@ -317,6 +317,10 @@ export interface ScipBindingJs {
   callsBound: number;
   confirmed: number;
   conflicts: number;
+  /** Callables the AST had no node for whose definition node the binder created. */
+  definitionsSynthesized: number;
+  /** Type references bound to their definition. */
+  usesBound: number;
 }
 
 export interface ScipStatusJs {
