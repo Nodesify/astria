@@ -5,11 +5,15 @@ description: Source-to-answer architecture, evidence classes, publication bounda
 keywords: [architecture, pipeline, rust, sqlite, tree-sitter, crates, data model]
 ---
 
+import PipelineFlow from '@site/src/components/PipelineFlow';
+
 # Architecture
 
 astria turns source code into a queryable knowledge graph. It uses AST-based extraction via tree-sitter for deterministic, fast analysis, stored in a SQLite database.
 
 The project is a Rust workspace with 20 domain-specific crates and a Node.js CLI package.
+
+<PipelineFlow note="Each stage is a pure function in its own Rust crate. SQLite persists between runs; petgraph computes." />
 
 - **Language**: Rust 2021
 - **Build system**: Cargo + npm
@@ -105,6 +109,27 @@ Credential-shaped source text is redacted before retention and semantic requests
 4. Rank and render the selected evidence with source locations, graph freshness, and a continuation cursor when needed. The response tokenizer enforces the text budget. Structured metadata, including complete ambiguity candidates, is separate from that text budget; callers must budget the JSON envelope themselves.
 5. Deliver through the shared Rust query engine. The Node CLI reaches Rust through NAPI; the MCP tool dispatcher reaches the same query engine. MCP exposes structured results and rendered context, not an independently generated interpretation of the graph.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as AI agent
+    participant M as astria mcp (stdio)
+    participant Q as Query engine
+    participant C as Snapshot cache
+    participant D as SQLite
+    A->>M: tools/call query_graph
+    M->>Q: question, budget, depth
+    Q->>C: load generation-keyed snapshot
+    alt cache miss or stale generation
+        C->>D: read nodes and edges
+        D-->>C: immutable snapshot
+    end
+    C-->>Q: snapshot
+    Q->>Q: seeds → traverse → rank → render
+    Q-->>M: structured result and rendered context
+    M-->>A: MCP tool result
+```
+
 The implementation entry points are [pipeline orchestration](https://github.com/Nodesify/astria/blob/v1.4.0/crates/astria-napi/src/pipeline.rs), [reference resolution](https://github.com/Nodesify/astria/blob/v1.4.0/crates/astria-extract/src/refs.rs), [snapshot loading](https://github.com/Nodesify/astria/blob/v1.4.0/crates/astria-query/src/store.rs), [seed selection and query ranking](https://github.com/Nodesify/astria/blob/v1.4.0/crates/astria-query/src/lib.rs), [traversal and rendering](https://github.com/Nodesify/astria/blob/v1.4.0/crates/astria-query/src/render.rs), and [MCP dispatch](https://github.com/Nodesify/astria/blob/v1.4.0/crates/astria-mcp/src/lib.rs).
 
 ### Failure and recovery boundaries
@@ -120,6 +145,27 @@ The implementation entry points are [pipeline orchestration](https://github.com/
 For a concrete agent procedure and machine-readable documentation entry points, see [AI workflow](../guides/ai-workflow).
 
 ## Crate responsibilities
+
+```mermaid
+flowchart LR
+  subgraph src["source"]
+    detect["astria-detect"] --> extract["astria-extract"]
+  end
+  subgraph graph["graph"]
+    build["astria-build"] --> cluster["astria-cluster"] --> analyze["astria-analyze"]
+  end
+  subgraph serve["serve"]
+    query["astria-query"] --> mcp["astria-mcp"]
+  end
+  extract --> build
+  analyze --> report["astria-report"]
+  analyze --> export["astria-export"]
+  cluster --> query
+  core["astria-core · schema · types"] -.-> build
+  napi["astria-napi · orchestration"] -.-> extract
+  napi -.-> analyze
+  napi -.-> report
+```
 
 | Crate | Responsibility |
 | :--- | :--- |
@@ -167,6 +213,42 @@ The graph is stored in `.astria/db.sqlite`. The listing below is generated from 
 - `derived_text`: `file_path`, `content_hash`, `text`
 - `memory_outcomes`: `question`, `outcome`, `updated_at`
 <!-- schema:end -->
+
+```mermaid
+erDiagram
+    COMMUNITIES ||--o{ NODES : groups
+    NODES ||--o{ EDGES : "source of"
+    NODES ||--o{ EDGES : "target of"
+    NODES ||--o{ NODE_EMBEDDINGS : embeds
+    FILE_MANIFEST ||--o| EXTRACTION_CACHE : caches
+    NODES {
+        TEXT id PK
+        TEXT label
+        TEXT file_type
+        TEXT source_file
+        INTEGER source_line
+        INTEGER community FK
+    }
+    EDGES {
+        TEXT id PK
+        TEXT source FK
+        TEXT target FK
+        TEXT relation
+        TEXT confidence
+        REAL confidence_score
+    }
+    COMMUNITIES {
+        INTEGER id PK
+        TEXT label
+        REAL cohesion
+        INTEGER size
+    }
+    NODE_EMBEDDINGS {
+        TEXT node_id FK
+        INTEGER dim
+        TEXT model
+    }
+```
 
 Notes: `node_embeddings` is populated only by `--embed` builds; `_meta` carries the schema version and build stamps (what `status` reads); while a process has the database open you will also see `db.sqlite-wal` / `db.sqlite-shm` sidecars (SQLite WAL mode).
 

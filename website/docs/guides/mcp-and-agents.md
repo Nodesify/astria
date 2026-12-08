@@ -25,6 +25,18 @@ Runs the MCP stdio server — ten tools for querying and assessing the graph fro
 }
 ```
 
+```mermaid
+flowchart LR
+  A1["Claude Code"] --> S["astria mcp · stdio"]
+  A2["Codex"] --> S
+  A3["Cursor"] --> S
+  A4["Any MCP client"] --> S
+  A5["Remote client"] --> H["HTTP MCP"]
+  H --> S
+  S --> Q["Shared query engine"]
+  Q --> DB[(".astria/db.sqlite")]
+```
+
 ## Skill files (`install`)
 
 ```bash
@@ -57,7 +69,7 @@ In Claude Code, install the bundled MCP server, graph-first skill, slash command
 /plugin install astria@nodesify
 ```
 
-The plugin includes `/astria` and `/astria-risk`; its MCP configuration runs the installed `astria mcp` CLI. See the repository's [plugin manifest](https://github.com/Nodesify/astria/blob/main/.claude-plugin/plugin.json) and [MCP Registry metadata](https://github.com/Nodesify/astria/blob/main/server.json).
+Prerequisite: `npm install -g @nodesify/astria`. The plugin's MCP server and hooks run the installed `astria`, so the CLI must be on `PATH`. Then run `astria setup` once per project — it builds the graph and installs the project hooks; the plugin supplies the MCP registration, skill, `/astria` commands, subagent and the same SessionStart/PreToolUse/PostToolUse hooks (deduped against `settings.json`). See the repository's [plugin manifest](https://github.com/Nodesify/astria/blob/main/.claude-plugin/plugin.json) and [MCP Registry metadata](https://github.com/Nodesify/astria/blob/main/server.json).
 
 ## Docker and HTTP MCP
 
@@ -88,7 +100,7 @@ Installs post-commit, post-checkout, and post-merge hooks. Relevant changes run 
 
 Each hook runs the CLI that installed it — the absolute path recorded by `astria hook install` — so nothing is looked up in the repository or on `PATH` when you commit. If that CLI later moves or is removed, the hook says so at the next commit; `astria hook install` re-links it, and `astria hook status` and `astria doctor` report it.
 
-The automations `astria install` writes follow the same rule. The Claude Code `PostToolUse` hook takes `astria` from `PATH` as an absolute path and starts it without a shell: it does not run a `packages/astria-cli/dist/index.js` found in the repository being edited, nor ask `npx` to resolve one there. The Pi extension passes every tool argument as an array, so a question is data and is never parsed as a shell command. A Claude hook or Pi extension written before 1.7.1 is replaced the next time you run `astria install`.
+The automations `astria install` writes follow the same rule. The Claude Code hooks use `astria` from `PATH`; they never run a `packages/astria-cli/dist/index.js` found in the repository being edited, nor ask `npx` to resolve one there. Three events are managed: `SessionStart` injects a budgeted repo map plus graph-first guidance, `PreToolUse` runs the grep/read guard, and `PostToolUse` refreshes the graph after edits (debounced and detached). Every managed entry carries `--managed`, so uninstall removes only what Astria wrote and a user's own `astria hook-guard …` command survives. The Claude plugin ships the same hooks in `hooks/hooks.json`; when plugin hooks and settings hooks both fire, the CLI hook commands dedupe by session/source and a shared debounce stamp. The Pi extension passes every tool argument as an array, so a question is data and is never parsed as a shell command. A Claude hook or Pi extension written before 1.7.1 is replaced the next time you run `astria install`.
 
 Who should install them: anyone whose AI assistant queries this repo's graph — that's the workflow where staleness silently produces wrong answers. Casual CLI users can skip them without losing anything; `status` still flags a stale graph, and a deliberate `astria update .` refreshes on demand. Hooks are per-machine and per-checkout (only runs on machines where you ran `astria hook install`), and `uninstall` removes them cleanly.
 
@@ -98,7 +110,7 @@ Who should install them: anyone whose AI assistant queries this repo's graph —
 astria hook-guard <mode>    # search | read | gemini
 ```
 
-The editor-side companion to git hooks: a `PreToolUse` hook installed into `.claude/settings.json` that nudges agents toward `query` before raw searches. Modes:
+The editor-side companion to git hooks: a `PreToolUse` hook that nudges agents toward `query` before raw searches. `astria setup` and `astria install` wire the `search` and `read` modes into `.claude/settings.json`; the same hooks ship in the Claude plugin. Modes:
 
 - `search` — intercepts grep-style calls (the Grep tool, or `grep`/`rg`/`ag`/`git grep` in Bash) and injects a mandatory nudge to check the graph first
 - `read` — additionally watches source-file reads: when a file is newer than the graph build, it warns that the graph is stale and to run `update` before trusting answers
@@ -108,7 +120,8 @@ Strict mode (opt-in, via `--strict` or `ASTRIA_HOOK_STRICT=1`) additionally deni
 
 ## The intended loop
 
-1. `install` once per repo — agents learn the graph exists.
-2. Agents `query`/`explain`/`affected` instead of grepping (see [MCP tools reference](../reference/mcp-tools)).
-3. Git hooks (or `watch`) keep the graph fresh after edits.
+1. `astria setup` once per repo — it detects installed agents, installs their integrations, builds the graph and proves a query works. `astria install` remains available when you want integration changes only.
+2. Agents `query`/`explain`/`affected` instead of grepping (see [MCP tools reference](../reference/mcp-tools)); `SessionStart` puts the graph and that guidance in front of them.
+3. Git hooks, the `PostToolUse` hook (or `watch`) keep the graph fresh after edits.
 4. Repeated queries compound into `learned` edges — see [Memory and learning](./memory-and-learning).
+5. `astria usage` shows what the agent actually asked and how often the graph was stale when it answered — local counts only, no question text.

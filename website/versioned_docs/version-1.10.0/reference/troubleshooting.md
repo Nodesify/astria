@@ -7,6 +7,21 @@ keywords: [troubleshooting, faq, diagnose, stale graph, native binary]
 
 # Troubleshooting
 
+```mermaid
+flowchart TB
+  S["Something looks wrong"] --> Q1{"Graph empty?"}
+  Q1 -->|yes| R1["astria run ."]
+  Q1 -->|no| Q2{"Results stale?"}
+  Q2 -->|yes| R2["astria update . · watch · hook install"]
+  Q2 -->|no| Q3{"No confident match?"}
+  Q3 -->|yes| R3["Rephrase to code vocabulary<br/>or build with --embed"]
+  Q3 -->|no| Q4{"Graph looks corrupted?"}
+  Q4 -->|yes| R4["astria diagnose"]
+  Q4 -->|no| Q5{"Too much inferred content?"}
+  Q5 -->|yes| R5["--detail high"]
+  Q5 -->|no| R6["Check the section below"]
+```
+
 ## The graph is empty or `graph_stats` reports 0 nodes
 
 The graph has not been built in that directory. Read-only commands never create a `.astria/` directory — run the pipeline first:

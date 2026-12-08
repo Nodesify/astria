@@ -58,6 +58,24 @@ from the CI workflow on dedicated runners.
 
 The historical token-size benchmark measured this comparison:
 
+```mermaid
+flowchart LR
+  subgraph Corpus side
+    M["File manifest sizes"] --> CT["Corpus token estimate<br/>4 chars per token"]
+  end
+  subgraph Query side
+    Q["Five fixed questions"] --> E["Query engine"]
+    E --> AT["Answer text tokens"]
+  end
+  CT --> R["Reduction ratio<br/>corpus ÷ query"]
+  AT --> R
+  subgraph Parity check
+    C2["Same corpus, both tools"] --> T["Shared o200k_base tokenizer"]
+    A2["Both tools' answers"] --> T
+    T --> P["token_parity block<br/>directly comparable"]
+  end
+```
+
 - **Corpus side** — the real file sizes from the extraction manifest, converted with a fixed chars-per-token estimate. This is a full-corpus size reference; agents typically use targeted search and read only selected files.
 - **Query side** — five fixed questions are run through the actual query engine and the answer text is counted. No sampling, no hand-picked best case.
 

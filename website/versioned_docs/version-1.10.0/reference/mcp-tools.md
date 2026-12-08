@@ -24,6 +24,29 @@ Point your agent's MCP config at it:
 
 The server's own instructions tell agents the intended flow: orient with `repo_map` first, ask natural-language questions with `query_graph`, drill into symbols with `explain`/`get_neighbors`, trace connections with `shortest_path`, and check `affected` **before** changing a node.
 
+```mermaid
+flowchart LR
+  subgraph Orient
+    RM["repo_map"]
+    GS["graph_stats"]
+  end
+  subgraph Ask
+    QG["query_graph"]
+  end
+  subgraph Drill
+    EX["explain"]
+    GN["get_neighbors"]
+    SP["shortest_path"]
+  end
+  subgraph Assess
+    AF["affected"]
+    GD["god_nodes"]
+    LC["list_communities"]
+    HE["health"]
+  end
+  Orient --> Ask --> Drill --> Assess
+```
+
 ## Tools
 
 ### `query_graph`

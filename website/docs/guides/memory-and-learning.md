@@ -39,6 +39,12 @@ astria reflect
 - `save-result` writes a Q/A memory doc (with an outcome — `useful`, `dead_end`, or `corrected` — and optional corrections) into `.astria/memory/`, and immediately inserts it into the graph as a document node with `references` edges to the cited code. Settled questions become part of the graph right away. (Rebuilding the database does not re-ingest saved memory docs — keep `.astria/memory/` if you ever recreate a graph from scratch.)
 - `reflect` aggregates outcomes into `.astria/reflections/LESSONS.md` with tallies — a running record of which answers held up.
 
+| Outcome | Meaning | Effect on `LESSONS.md` |
+|---|---|---|
+| `useful` | The answer held up in practice | Counted as a confirmed answer |
+| `dead_end` | The answer did not lead anywhere | Recorded as a negative signal |
+| `corrected` | The answer was wrong and a correction is supplied | Correction text kept with the entry |
+
 ## Why two loops
 
 Learned edges capture *what you ask about* without any ceremony; memory captures *what you settled*, including corrections to earlier wrong answers. Together they mean the graph you have after a month of work is measurably more useful than the one a fresh `run` builds.

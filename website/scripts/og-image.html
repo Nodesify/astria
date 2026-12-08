@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=DM+Sans:wght@500;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1200px; height: 630px; overflow: hidden; }
   body {
-    font-family: 'Inter', system-ui, sans-serif;
-    background: #0b1220;
-    color: #e2e8f0;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    background: #07060f;
+    color: #ede9fe;
     position: relative;
     display: flex;
     align-items: center;
@@ -18,39 +18,47 @@
   .grid {
     position: absolute; inset: 0;
     background-image:
-      linear-gradient(rgba(148,163,184,0.055) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(148,163,184,0.055) 1px, transparent 1px);
+      linear-gradient(rgba(196,181,253,0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(196,181,253,0.05) 1px, transparent 1px);
     background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 20%, #000 30%, transparent 75%);
   }
-  .glow1 { position: absolute; width: 900px; height: 500px; left: -180px; top: -200px;
-    background: radial-gradient(closest-side, rgba(16,185,129,0.16), transparent); }
-  .glow2 { position: absolute; width: 700px; height: 460px; right: -160px; bottom: -220px;
-    background: radial-gradient(closest-side, rgba(45,212,191,0.12), transparent); }
+  .glow1 { position: absolute; width: 900px; height: 620px; left: -200px; top: -260px;
+    background: radial-gradient(closest-side, rgba(139,92,246,0.45), transparent); filter: blur(50px); }
+  .glow2 { position: absolute; width: 760px; height: 540px; right: -180px; top: -220px;
+    background: radial-gradient(closest-side, rgba(217,70,239,0.32), transparent); filter: blur(50px); }
+  .glow3 { position: absolute; width: 800px; height: 480px; left: 260px; bottom: -300px;
+    background: radial-gradient(closest-side, rgba(34,211,238,0.22), transparent); filter: blur(50px); }
   .wrap { position: relative; display: flex; align-items: center; gap: 64px; padding: 0 72px; width: 100%; }
   .left { flex: 1.15; }
   .logoRow { display: flex; align-items: center; gap: 18px; margin-bottom: 28px; }
   .logoRow img { width: 74px; height: 74px; }
-  .brand { font-size: 40px; font-weight: 800; letter-spacing: -0.02em; color: #f1f5f9; }
-  h1 { font-size: 62px; line-height: 1.06; font-weight: 800; letter-spacing: -0.028em; margin-bottom: 22px; }
-  h1 .accent { background: linear-gradient(92deg, #34d399, #2dd4bf); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  p { font-size: 23px; line-height: 1.5; color: #94a3b8; max-width: 560px; }
+  .brand { font-family: 'Space Grotesk', sans-serif; font-size: 40px; font-weight: 700; letter-spacing: -0.02em; color: #f5f3ff; }
+  h1 { font-family: 'Space Grotesk', sans-serif; font-size: 60px; line-height: 1.04; font-weight: 700; letter-spacing: -0.03em; margin-bottom: 22px; color: #f5f3ff; }
+  h1 .accent { background: linear-gradient(135deg, #8b5cf6 0%, #d946ef 52%, #22d3ee 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { font-size: 22px; line-height: 1.5; color: #a79ec2; max-width: 560px; }
   .chips { display: flex; gap: 12px; margin-top: 30px; }
-  .chip { font-size: 15px; font-weight: 600; color: #6ee7b7; background: rgba(16,185,129,0.09);
-    border: 1px solid rgba(52,211,153,0.35); border-radius: 999px; padding: 8px 18px; }
-  .term { flex: 0.85; background: #0d1526; border: 1px solid rgba(148,163,184,0.22); border-radius: 16px;
-    box-shadow: 0 30px 60px -20px rgba(2,44,34,0.55); overflow: hidden; }
-  .bar { display: flex; gap: 8px; padding: 13px 16px; background: rgba(148,163,184,0.08);
-    border-bottom: 1px solid rgba(148,163,184,0.12); }
+  .chip { font-size: 15px; font-weight: 600; color: #ddd6fe; background: rgba(139,92,246,0.1);
+    border: 1px solid rgba(196,181,253,0.28); border-radius: 999px; padding: 8px 18px; }
+  .term { position: relative; flex: 0.85; background: rgba(13,10,27,0.85); border-radius: 22px;
+    box-shadow: 0 40px 90px -30px rgba(0,0,0,0.85), 0 0 70px -20px rgba(139,92,246,0.4); overflow: hidden; }
+  .term::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px;
+    background: linear-gradient(155deg, rgba(139,92,246,0.65), rgba(217,70,239,0.22) 45%, rgba(34,211,238,0.45));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; }
+  .bar { display: flex; gap: 8px; padding: 14px 17px; background: rgba(255,255,255,0.03);
+    border-bottom: 1px solid rgba(196,181,253,0.1); }
   .dot { width: 11px; height: 11px; border-radius: 50%; }
   .d1 { background: #f87171; } .d2 { background: #fbbf24; } .d3 { background: #34d399; }
-  .body { padding: 20px 22px; font-family: 'JetBrains Mono', monospace; font-size: 15.5px; line-height: 1.85; color: #94a3b8; }
-  .p { color: #34d399; font-weight: 700; } .c { color: #e2e8f0; font-weight: 600; } .a { color: #a5b4fc; }
-  .n { color: #34d399; font-weight: 700; } .r { color: #fbbf24; } .l { color: #64748b; }
-  .meta { border-top: 1px solid rgba(148,163,184,0.14); margin-top: 10px; padding-top: 12px; font-size: 13.5px; color: #64748b; }
+  .body { padding: 22px 24px; font-family: 'JetBrains Mono', monospace; font-size: 15.5px; line-height: 1.85; color: #a79ec2; }
+  .p { color: #c4b5fd; font-weight: 700; } .c { color: #f5f3ff; font-weight: 600; } .a { color: #67e8f9; }
+  .n { color: #c4b5fd; font-weight: 700; } .r { color: #fbbf24; } .l { color: #6b5f92; }
+  .proof { color: #f0abfc; font-weight: 600; }
+  .meta { border-top: 1px solid rgba(196,181,253,0.12); margin-top: 10px; padding-top: 12px; font-size: 13.5px; color: #6b5f92; }
 </style>
 </head>
 <body>
-  <div class="grid"></div><div class="glow1"></div><div class="glow2"></div>
+  <div class="grid"></div><div class="glow1"></div><div class="glow2"></div><div class="glow3"></div>
   <div class="wrap">
     <div class="left">
       <div class="logoRow">
@@ -60,8 +68,8 @@
       <h1>Understand a codebase <span class="accent">before you touch it</span></h1>
       <p>Turn any folder into a queryable knowledge graph — deterministic AST extraction in Rust, zero API keys.</p>
       <div class="chips">
-        <span class="chip">73–79× fewer tokens</span>
-        <span class="chip">21 languages</span>
+        <span class="chip">50–110× fewer tokens</span>
+        <span class="chip">25 languages</span>
         <span class="chip">100% local</span>
       </div>
     </div>
@@ -71,6 +79,7 @@
         <div><span class="p">$</span> <span class="c">astria query</span> <span class="a">"where does auth live?"</span></div>
         <div><span class="n">NODE</span>&nbsp; authenticate_user()&nbsp; <span class="l">src/auth/auth.rs:45</span></div>
         <div><span class="n">EDGE</span>&nbsp; middleware <span class="r">─CALLS→</span> authenticate&nbsp; <span class="r">0.97</span></div>
+        <div><span class="proof">✓ source-anchored</span>&nbsp; <span class="l">2 nodes · 1 edge</span></div>
         <div class="meta">~3,000 tokens per answer · measured, not claimed</div>
       </div>
     </div>
