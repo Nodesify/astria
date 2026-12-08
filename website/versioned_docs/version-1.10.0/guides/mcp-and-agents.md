@@ -25,6 +25,18 @@ Runs the MCP stdio server — ten tools for querying and assessing the graph fro
 }
 ```
 
+```mermaid
+flowchart LR
+  A1["Claude Code"] --> S["astria mcp · stdio"]
+  A2["Codex"] --> S
+  A3["Cursor"] --> S
+  A4["Any MCP client"] --> S
+  A5["Remote client"] --> H["HTTP MCP"]
+  H --> S
+  S --> Q["Shared query engine"]
+  Q --> DB[(".astria/db.sqlite")]
+```
+
 ## Skill files (`install`)
 
 ```bash

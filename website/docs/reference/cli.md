@@ -7,6 +7,42 @@ keywords: [cli, commands, flags, reference]
 
 # CLI reference
 
+```mermaid
+flowchart LR
+  subgraph Build
+    B1["run"]
+    B2["update"]
+    B3["watch"]
+    B4["setup"]
+    B5["scip"]
+  end
+  subgraph Query
+    Q1["query"]
+    Q2["explain"]
+    Q3["map"]
+    Q4["path"]
+    Q5["affected"]
+  end
+  subgraph Export
+    E1["wiki"]
+    E2["export"]
+  end
+  subgraph Memory
+    M1["save-result"]
+    M2["reflect"]
+    M3["global"]
+  end
+  subgraph Integrate
+    I1["mcp"]
+    I2["install"]
+    I3["hook"]
+    I4["doctor"]
+  end
+  Build --> Query --> Export
+  Query --> Memory
+  Query --> Integrate
+```
+
 All query and read commands accept `--graph .` to point at an existing `.astria/` directory (defaults to the current directory); mutating commands (`run`, `update`, `watch`, `merge`, `diff`, `global`, `add`, `scip`, `save-result`, `reflect`, `install`) operate on their own arguments instead — `add`, `save-result`, and `reflect` also accept `--graph`.
 
 ## Building the graph
@@ -232,12 +268,18 @@ URL fetching is SSRF-guarded: only `http`/`https` schemes are accepted; each hos
 ```bash
 astria mcp [--graph .]                    # MCP over stdio (the default)
 astria mcp --http [--port 8620] [--host 127.0.0.1] [--token <t>] [--projects a=./b name2=./c] [--allow-origin http://localhost:5173]  # MCP over HTTP, multi-project
+astria setup [path] [--platform <name...>] [--all] [--scope project|user] [--no-build] [--no-git-hooks] [--json]  # Detect agents, install, build, first query
 astria install [--platform claude] [--all] [--scope project|user]  # Skill + MCP registration for one AI platform or all (claude, codex, gemini, cursor, copilot, aider, opencode, kiro, trae, zcode, vscode, windsurf, cline, roo, amp, pi)
 astria uninstall [--platform claude] [--all] [--scope project|user] [--purge-project] [--purge-global]
 astria hook install|uninstall|status  # Git hook management
+astria hook session-start            # Agent SessionStart hook: repo map + graph-first guidance (internal)
 astria hook-guard <mode>            # Editor PreToolUse guard (search | read | gemini) — installed into .claude/settings.json
+astria usage [--graph .] [--since 7d] [--json]  # Local MCP tool-call counts, stale rate and latency
+astria version [--json]             # Long-form counterpart of -V
 astria merge-driver install|uninstall|run  # Gitattributes merge driver for the graph file
 ```
+
+`setup` is the one-command activation path: it detects installed agents (binaries and their configuration directories), installs the selected integrations, builds the graph when it is missing or stale, and runs a budgeted `repo_map` as a smoke test. In a git repository it also installs the post-commit/checkout/merge hooks unless `--no-git-hooks` is passed. `--no-build` stops after installation; `--platform` and `--all` override detection. It warns when `astria` is not on `PATH`, because the MCP configurations it writes name that command. `usage` reads `.astria/usage.jsonl`, which the MCP server appends to per tool call — counts, stale-source answers and average duration, local only (no question text, no network). `--since` accepts `30m`, `24h` or `7d`.
 
 ### Team serving & CI {#team-serving}
 
@@ -255,7 +297,7 @@ The hosted tier (app.graphify.com) builds on these same primitives — hosted MC
 
 Supported platforms for `install`: `claude`, `codex`, `gemini`, `cursor`, `copilot`, `aider`, `opencode`, `kiro`, `trae`, `zcode`, `vscode`, `windsurf`, `cline`, `roo`, `amp`, `pi`. Setup walkthrough in [Agent integration](../guides/mcp-and-agents); the ten MCP tools are documented in the [MCP tools reference](./mcp-tools).
 
-`install` also injects an always-on `## astria` instruction block into `AGENTS.md`/`CLAUDE.md` (query before grep, run `update` after edits) — idempotent, removed by `uninstall`. The `claude` platform writes its block to the instructions file Claude Code already reads: an existing `CLAUDE.md`, else the existing `AGENTS.md`. A new `CLAUDE.md` is created only when neither exists, because Claude Code ignores a project's `AGENTS.md` once a `CLAUDE.md` is present. `hook-guard` is the editor-side companion to git hooks: it nudges agents toward `query` before raw searches and can (strict mode, opt-in) gate un-indexed reads. It fails open — any error means the tool call proceeds untouched.
+`install` also injects an always-on `## astria` instruction block into `AGENTS.md`/`CLAUDE.md` (query before grep, run `update` after edits) — idempotent, removed by `uninstall`. The `claude` platform writes its block to the instructions file Claude Code already reads: an existing `CLAUDE.md`, else the existing `AGENTS.md`. A new `CLAUDE.md` is created only when neither exists, because Claude Code ignores a project's `AGENTS.md` once a `CLAUDE.md` is present. Claude also receives three managed hooks: `SessionStart` injects a budgeted repo map and graph-first guidance, `PreToolUse` nudges grep/rg toward the graph and discloses a stale graph before a read, and `PostToolUse` refreshes after edits (debounced). Managed entries carry `--managed`, so uninstall removes only what Astria wrote; the Claude plugin ships the same hooks in `hooks/hooks.json`, and the CLI hook commands dedupe a plugin+settings double registration by session/source. `hook-guard` is the editor-side companion to git hooks: it nudges agents toward `query` before raw searches and can (strict mode, opt-in) gate un-indexed reads. It fails open — any error means the tool call proceeds untouched.
 
 ## Learning from usage {#learning-from-usage}
 
@@ -267,7 +309,7 @@ The graph compounds in value as you query it. Every query records which (seed, d
 astria doctor [--graph .] [--scope project|user] [--json]
 ```
 
-Checks Node, native loading, embedding support, executable resolution, scoped integrations, managed file integrity, permissions, git hooks and graph compatibility. Exit 1 on errors; warnings are advisory. Installation defaults to project scope. Project and global data deletion are separate options; the combined `--purge` option is removed. See [Install, upgrade and remove Astria](../guides/installation-lifecycle) for setup, recovery and package removal.
+Checks Node, native loading, embedding support, executable resolution, scoped integrations, managed file integrity, permissions, git hooks, source freshness of the graph, managed Claude agent hooks and graph compatibility. Exit 1 on errors; warnings are advisory. Installation defaults to project scope. Project and global data deletion are separate options; the combined `--purge` option is removed. See [Install, upgrade and remove Astria](../guides/installation-lifecycle) for setup, recovery and package removal.
 
 ## Retrieval explanations and refresh recommendations
 

@@ -8,6 +8,17 @@ sidebar_position: 3
 
 Latest paired run: **December 6, 2026 — astria 1.8.0 development tree vs Graphify 0.9.119** (first section below). The October 16 run against Graphify 0.9.69 and the October 6 run against Graphify 0.9.77 follow. The September 27 run compared the 1.0.6 tree at `cbe8364` (chunked document retrieval, cross-conversation ranking, chunk overlap, introspection commands) against Graphify v0.9.69 pinned to `4139885a1212956cf69a76946fbde0d181ab85e9`. The September 30 targeted-search baseline section below ran separately on CLI 1.0.7 from `b0a9c2e`. Machine in every paired run: Windows, Ryzen AI 9 HX 370, Node 24, Python 3.12.12. Each tool receives fresh archives of the same pinned corpora. Structural extraction only, no LLMs or embeddings, BFS depth 2, exact shared `o200k_base` counting and identical complete-line clipping for scoring. Raw budget overruns are counted before clipping. Each condition has one observation including process startup; timing differences are not statistically established.
 
+```mermaid
+flowchart LR
+  P["Pinned corpus archive"] --> A["astria build"]
+  P --> G["Graphify build"]
+  A --> AQ["Answer all suites"]
+  G --> GQ["Answer all suites"]
+  AQ --> CL["Clip to exact budget<br/>shared o200k_base"]
+  GQ --> CL
+  CL --> S["Score file recall@k · MRR<br/>definition recall@5 · overruns"]
+```
+
 ## Paired run: 1.8.0 development tree vs Graphify 0.9.119 (December 6)
 
 Re-measurement after the fixes that followed the 1.8.0 review (qualified

@@ -7,6 +7,41 @@ keywords: [cli, commands, flags, reference]
 
 # CLI reference
 
+```mermaid
+flowchart LR
+  subgraph Build
+    B1["run"]
+    B2["update"]
+    B3["watch"]
+    B4["scip"]
+  end
+  subgraph Query
+    Q1["query"]
+    Q2["explain"]
+    Q3["map"]
+    Q4["path"]
+    Q5["affected"]
+  end
+  subgraph Export
+    E1["wiki"]
+    E2["export"]
+  end
+  subgraph Memory
+    M1["save-result"]
+    M2["reflect"]
+    M3["global"]
+  end
+  subgraph Integrate
+    I1["mcp"]
+    I2["install"]
+    I3["hook"]
+    I4["doctor"]
+  end
+  Build --> Query --> Export
+  Query --> Memory
+  Query --> Integrate
+```
+
 All query and read commands accept `--graph .` to point at an existing `.astria/` directory (defaults to the current directory); mutating commands (`run`, `update`, `watch`, `merge`, `diff`, `global`, `add`, `scip`, `save-result`, `reflect`, `install`) operate on their own arguments instead — `add`, `save-result`, and `reflect` also accept `--graph`.
 
 ## Building the graph

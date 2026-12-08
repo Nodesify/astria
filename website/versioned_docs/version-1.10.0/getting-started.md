@@ -29,6 +29,16 @@ Take an exact node ID from the answer, then run `astria explain <node-id>`
 and `astria affected <node-id>` before editing its implementation. Open the
 cited source to verify the behavior. After editing, run `astria update .`.
 
+```mermaid
+flowchart LR
+  S["astria run . --backend none"] --> B["Graph published"]
+  B --> Q["query · explain · affected"]
+  Q --> V["Verify cited source"]
+  V --> E["Edit code"]
+  E --> U["astria update ."]
+  U --> Q
+```
+
 Each query node includes a retrieval reason in text and `retrievalReason` in
 structured CLI/MCP output. This describes selection evidence, not a probability
 that the answer is correct. Relationship confidence describes a separate fact:

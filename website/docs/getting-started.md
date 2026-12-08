@@ -17,17 +17,35 @@ Requires no Rust toolchain on supported platforms — ships prebuilt native bina
 
 ## Complete your first change investigation
 
-Start with structural indexing; it needs no API key:
+Run the one-command activation. It detects installed coding agents, registers
+the ones it finds, builds the graph when it is missing or stale, and runs a
+budgeted repo-map query as a smoke test:
 
 ```bash
-astria run . --backend none
+astria setup
 astria status
 astria query "where is request authentication implemented"
 ```
 
+`astria setup` is the shortest path from install to a working agent session.
+Use `--platform <name>` (repeatable), `--all`, `--scope user` or `--no-build`
+when you want to control a step; `astria install` remains the integration-only
+command. The first build is structural and needs no API key.
+
+```mermaid
+flowchart LR
+  S["astria setup"] --> B["Build or refresh graph"]
+  B --> Q["query · explain · affected"]
+  Q --> V["Verify cited source"]
+  V --> E["Edit code"]
+  E --> U["astria update ."]
+  U --> Q
+```
+
 Take an exact node ID from the answer, then run `astria explain <node-id>`
 and `astria affected <node-id>` before editing its implementation. Open the
-cited source to verify the behavior. After editing, run `astria update .`.
+cited source to verify the behavior. After editing, run `astria update .`
+(or let the installed hooks refresh it).
 
 Each query node includes a retrieval reason in text and `retrievalReason` in
 structured CLI/MCP output. This describes selection evidence, not a probability

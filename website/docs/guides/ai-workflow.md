@@ -19,6 +19,16 @@ The export reads the latest documented release snapshot, not the unreleased Next
 
 ## Recommended tool sequence
 
+```mermaid
+flowchart LR
+  O["repo_map"] --> A["query_graph"]
+  A --> N["explain · neighbors · path"]
+  N --> I["affected"]
+  I --> V["Verify cited source"]
+  V --> R["update ."]
+  R --> O
+```
+
 | Step | MCP | CLI | Required interpretation |
 | --- | --- | --- | --- |
 | Orient | `repo_map` | `astria map` | Locate relevant files and symbols; inspect graph freshness |

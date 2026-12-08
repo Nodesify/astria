@@ -2,7 +2,7 @@
 // Note: type annotations allow type checking and IDE autocomplete
 
 const lightCodeTheme = require('prism-react-renderer').themes.github;
-const darkCodeTheme = require('prism-react-renderer').themes.dracula;
+const darkCodeTheme = require('prism-react-renderer').themes.shadesOfPurple;
 
 // The shipped product version (the npm package the docs describe), not the
 // website's own version. Used by the landing-page badge.
@@ -145,6 +145,16 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
+      colorMode: {
+        defaultMode: 'dark',
+      },
+      announcementBar: {
+        id: 'release',
+        content: `astria ${docsVersion} is out — <a href="/astria/blog">read the release notes →</a>`,
+        backgroundColor: '#7c3aed',
+        textColor: '#ffffff',
+        isCloseable: true,
+      },
       metadata: [
         {
           name: 'description',
@@ -191,6 +201,12 @@ const config = {
             label: 'GitHub',
             position: 'right',
           },
+          {
+            to: '/docs/getting-started',
+            label: 'Get started',
+            position: 'right',
+            className: 'navbar-cta',
+          },
         ],
       },
       footer: {
@@ -206,6 +222,27 @@ const config = {
               {
                 label: 'CLI reference',
                 to: '/docs/reference/cli',
+              },
+              {
+                label: 'MCP tools',
+                to: '/docs/reference/mcp-tools',
+              },
+            ],
+          },
+          {
+            title: 'Learn',
+            items: [
+              {
+                label: 'Architecture',
+                to: '/docs/explanation/architecture',
+              },
+              {
+                label: 'Benchmarks',
+                to: '/docs/explanation/benchmarks',
+              },
+              {
+                label: 'Troubleshooting',
+                to: '/docs/reference/troubleshooting',
               },
             ],
           },
