@@ -42,13 +42,25 @@ const skillFiles = (): string[] => [
 
 // The installer writes `PROJECT_MD_SECTION` and then the marker; a repo that
 // runs its own installer must contain exactly that block, not a paraphrase.
+// AGENTS.md and the Copilot instructions are tracked, so every checkout must
+// carry the block. CLAUDE.md, GEMINI.md, the cursor rule and the kiro
+// steering are gitignored install artifacts: a clean checkout (CI) has none
+// of them, so they are checked only where the installer has written them.
 function testGeneratedSections(): void {
   const block = `${PROJECT_MD_SECTION.trimEnd()}\n${SECTION_MARKER}`;
-  for (const file of ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', path.join('.github', 'copilot-instructions.md')]) {
+  for (const file of ['AGENTS.md', path.join('.github', 'copilot-instructions.md')]) {
     assert(read(file).includes(block), file + ': managed astria section matches PROJECT_MD_SECTION');
   }
-  assert(read(path.join('.cursor', 'rules', 'astria.mdc')) === CURSOR_RULE, 'cursor rule matches CURSOR_RULE');
-  assert(read(path.join('.kiro', 'steering', 'astria.md')) === KIRO_STEERING, 'kiro steering matches KIRO_STEERING');
+  for (const file of ['CLAUDE.md', 'GEMINI.md']) {
+    if (!fs.existsSync(path.join(repoRoot, file))) continue;
+    assert(read(file).includes(block), file + ': managed astria section matches PROJECT_MD_SECTION');
+  }
+  if (fs.existsSync(path.join(repoRoot, '.cursor', 'rules', 'astria.mdc'))) {
+    assert(read(path.join('.cursor', 'rules', 'astria.mdc')) === CURSOR_RULE, 'cursor rule matches CURSOR_RULE');
+  }
+  if (fs.existsSync(path.join(repoRoot, '.kiro', 'steering', 'astria.md'))) {
+    assert(read(path.join('.kiro', 'steering', 'astria.md')) === KIRO_STEERING, 'kiro steering matches KIRO_STEERING');
+  }
 }
 
 // Every MCP tool the project instructions tell an agent to call must exist in
