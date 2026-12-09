@@ -1,6 +1,6 @@
 ---
 name: astria
-description: Turn any directory into a queryable knowledge graph. Trigger: /astria
+description: "Turn any directory into a queryable knowledge graph. Trigger: /astria"
 ---
 
 # /astria
