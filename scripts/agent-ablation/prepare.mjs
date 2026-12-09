@@ -31,7 +31,8 @@ const arg = (name, fallback) => {
   return at === -1 ? fallback : process.argv[at + 1];
 };
 const reps = Number(arg('--reps', '3'));
-const runRoot = path.resolve(arg('--root', path.join(os.tmpdir(), 'astria-ablation')));
+// Scratch root defaults to the gitignored bench-work/, not the shared OS temp dir.
+const runRoot = path.resolve(arg('--root', path.join(fileURLToPath(new URL('../..', import.meta.url)), 'bench-work', 'agent-ablation')));
 
 const git = (args, options = {}) =>
   execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
