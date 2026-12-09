@@ -5,7 +5,7 @@ import { graphStats, graphBuildInfo, graphFreshness, scipList } from '../native'
 export async function statusCommand(opts: { graph: string; json?: boolean }) {
   try {
     if (!existsSync(join(opts.graph, '.astria', 'db.sqlite'))) {
-      console.log(opts.json ? JSON.stringify({ status: 'missing' }) : 'Status: missing — run `astria run .`');
+      console.log(opts.json ? JSON.stringify({ status: 'missing' }) : 'Status: missing — run `astria setup` (or `astria run .`)');
       return;
     }
     const stats = graphStats(opts.graph);

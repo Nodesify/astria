@@ -9,14 +9,7 @@ When the user types `/astria`, run the astria knowledge graph pipeline.
 
 ## Step 1 - Build or update the graph
 
-Run via terminal:
-```bash
-node -e "const fs=require('fs');if(!fs.existsSync('.astria/graph.json')){console.log('missing')}else{const age=Math.round((Date.now()-fs.statSync('.astria/graph.json').mtimeMs)/60000);console.log(age>30?'stale':'fresh')}"
-```
-
-- `missing` → run `astria run .`
-- `stale` → run `astria update .`
-- `fresh` → skip to Step 2
+Run `astria update . --if-stale 10`. It builds the graph when missing, refreshes it when the last build is more than 10 minutes old, and exits immediately when fresh — then continue to Step 2.
 
 ## Step 2 - Read the report
 

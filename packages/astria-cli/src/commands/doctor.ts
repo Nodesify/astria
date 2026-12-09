@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { embeddingsSupported, getPlatformSuffix, graphBuildInfo } from '../native';
+import { embeddingsSupported, getPlatformSuffix, graphBuildInfo, graphFreshness } from '../native';
 import { installRoot, parseScope, readInstallState } from '../install/state';
 import { PLATFORMS, PLATFORM_NAMES } from '../install/platforms';
 import { inspectAgentMcp } from '../install/settings-inject';
@@ -67,11 +67,31 @@ export function doctorCommand(opts: { graph: string; scope: string; json?: boole
     add('git hooks', hooks.some(h => /unsafe|legacy|gone|Not a git/.test(h)) ? 'warning' : 'ok', hooks.join('; '));
   });
   check('graph', () => {
-    if (!fs.existsSync(path.join(opts.graph, '.astria', 'db.sqlite'))) { add('graph', 'warning', 'No graph; run astria run . --backend none'); return; }
+    if (!fs.existsSync(path.join(opts.graph, '.astria', 'db.sqlite'))) { add('graph', 'warning', 'No graph; run astria setup or astria run . --backend none'); return; }
     const info = graphBuildInfo(path.resolve(opts.graph));
+    const freshness = graphFreshness(path.resolve(opts.graph));
     const outdated = info.extractionHashVersion !== info.currentExtractionHashVersion;
-    add('graph', outdated ? 'warning' : 'ok', outdated ? 'Extraction rules changed; run astria update .' : `Graph built by Astria ${info.astriaVersion ?? 'unknown'}`);
+    const problems: string[] = [];
+    if (outdated) problems.push('extraction rules changed, run astria update .');
+    if (freshness.status !== 'fresh') problems.push(`source ${freshness.status} (${freshness.added} added, ${freshness.modified} modified, ${freshness.deleted} deleted), run astria update .`);
+    add('graph', problems.length ? 'warning' : 'ok', problems.length ? problems.join('; ') : `Graph built by Astria ${info.astriaVersion ?? 'unknown'} and matches the working tree`);
     if (info.staleExternalIndexes.length) add('external indexes', 'warning', `Reimport: ${info.staleExternalIndexes.join(', ')}`);
+  });
+  check('agent hooks', () => {
+    const settingsPath = path.join(opts.graph, '.claude', 'settings.json');
+    if (!fs.existsSync(settingsPath)) return;
+    const data = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    const hasManaged = (event: string) => ((data.hooks?.[event] ?? []) as any[]).some((h: any) => {
+      const text = JSON.stringify(h?.hooks ?? null);
+      // PostToolUse is still the inline debounced script, which is identified
+      // by the .astria stamp path; the other two use the managed CLI form.
+      if (event === 'PostToolUse' && text.includes("'.astria'")) return true;
+      return text.includes('astria hook') && text.includes('--managed');
+    });
+    const missing = ['SessionStart', 'PreToolUse', 'PostToolUse'].filter(event => !hasManaged(event));
+    add('agent hooks', missing.length ? 'warning' : 'ok', missing.length
+      ? `missing ${missing.join(', ')} in .claude/settings.json; rerun astria setup`
+      : 'SessionStart, PreToolUse and PostToolUse installed');
   });
   const ok = !checks.some(c => c.status === 'error');
   if (opts.json) console.log(JSON.stringify({ ok, checks }, null, 2));

@@ -1,8 +1,9 @@
 import { Command } from 'commander';
 import { installGitHooks, uninstallGitHooks, statusGitHooks } from '../install/hooks';
+import { sessionStartHook } from './agent-hooks';
 
 export function registerHookCommand(program: Command) {
-  const hook = program.command('hook').description('Manage git hooks for auto-rebuild');
+  const hook = program.command('hook').description('Manage git hooks and agent hooks for auto-rebuild');
 
   hook
     .command('install')
@@ -17,6 +18,14 @@ export function registerHookCommand(program: Command) {
         console.error(err.message || err);
         process.exitCode = 1;
       }
+    });
+
+  hook
+    .command('session-start')
+    .description('Agent SessionStart hook: inject a budgeted repo map and graph-first guidance (internal use)')
+    .option('--managed', 'Installed by astria; ignored by the hook itself')
+    .action(() => {
+      sessionStartHook();
     });
 
   hook

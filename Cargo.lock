@@ -276,6 +276,7 @@ version = "1.0.0"
 dependencies = [
  "astria-analyze",
  "astria-core",
+ "astria-detect",
  "astria-paths",
  "astria-query",
  "rusqlite",

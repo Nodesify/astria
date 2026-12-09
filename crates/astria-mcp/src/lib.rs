@@ -17,8 +17,10 @@ pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// (packages/astria-cli/src/defaults.ts must match).
 pub const DEFAULT_QUERY_BUDGET: u64 = 2000;
 
+mod freshness;
 mod http;
 mod query_schema;
+mod usage;
 pub use http::{serve_http, HttpServerConfig};
 
 fn tools() -> Value {
@@ -251,8 +253,29 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 .and_then(|v| v.as_u64())
                 .unwrap_or(DEFAULT_QUERY_BUDGET) as i64;
             let detail = str_arg(args, "detail");
-            astria_query::repo_map(db, db_path, budget, min_strength_for(&detail))
-                .map(|(text, files)| text_result(format!("{text}\n\n({files} files shown)")))
+            astria_query::repo_map(db, db_path, budget, min_strength_for(&detail)).map(
+                |(text, files)| {
+                    // repo_map is the first call in a session, so it is where
+                    // an agent should learn that the working tree moved on.
+                    let freshness = freshness::for_db(db, db_path);
+                    let mut out = String::new();
+                    if let Some(value) = &freshness {
+                        if let Some(line) = freshness::warning(value) {
+                            out.push_str(&line);
+                        }
+                    }
+                    out.push_str(&text);
+                    out.push_str(&format!("\n\n({files} files shown)"));
+                    let mut result = json!({
+                        "content": [{"type": "text", "text": out}],
+                        "isError": false
+                    });
+                    if let Some(value) = freshness {
+                        result["structuredContent"] = json!({"freshness": value});
+                    }
+                    result
+                },
+            )
         }
         "explain" => {
             let node = str_arg(args, "node").unwrap_or_default();
@@ -554,16 +577,21 @@ pub(crate) fn handle_message(db: &Connection, db_path: &str, msg: &Value) -> Opt
             "protocolVersion": params.get("protocolVersion").and_then(|v| v.as_str()).unwrap_or(PROTOCOL_VERSION),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            "instructions": "This server exposes a prebuilt knowledge graph of a codebase. Prefer these tools over grepping or browsing files: call repo_map first to orient, query_graph for natural-language questions about architecture or behavior, explain or get_neighbors for a specific symbol, shortest_path to trace how two things connect, and affected before changing a node to see the blast radius. If graph_stats reports 0 nodes, the graph has not been built yet — tell the user to run `astria run <path>`. After code edits, `astria update <path>` refreshes the graph; installing the git hooks with `astria hook install` makes that automatic after every commit."
+            "instructions": "This server exposes a prebuilt knowledge graph of a codebase. Prefer these tools over grepping or browsing files: call repo_map first to orient, query_graph for natural-language questions about architecture or behavior, explain or get_neighbors for a specific symbol, shortest_path to trace how two things connect, and affected before changing a node to see the blast radius. If graph_stats reports 0 nodes, the graph has not been built yet — tell the user to run `astria setup` (or `astria run <path>`). After code edits, `astria update <path>` refreshes the graph; `astria setup` installs the agent and git hooks that make that automatic."
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools()}),
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            return Some(
-                json!({"jsonrpc": "2.0", "id": id, "result": call_tool(db, db_path, name, &args)}),
-            );
+            let started = std::time::Instant::now();
+            let result = call_tool(db, db_path, name, &args);
+            let stale = result
+                .pointer("/structuredContent/freshness/status")
+                .and_then(Value::as_str)
+                .map(|status| status != "fresh");
+            usage::record(db_path, name, started.elapsed().as_millis(), stale);
+            return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
         other => {
             return Some(json!({
@@ -652,8 +680,8 @@ mod tests {
             "instructions should steer agents to the graph tools, got: {instructions}"
         );
         assert!(
-            instructions.contains("astria run"),
-            "instructions should tell agents how to build a missing graph, got: {instructions}"
+            instructions.contains("astria setup"),
+            "instructions should tell agents how to set up a missing graph, got: {instructions}"
         );
     }
 

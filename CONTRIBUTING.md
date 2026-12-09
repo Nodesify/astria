@@ -76,6 +76,7 @@ Pipeline stages separate extraction, persistence, and derived outputs. Keep extr
 - **Tests:** every bug fix gets a regression test; new features ship with unit tests (in-memory SQLite + `tempfile` fixtures) and, where relevant, integration coverage in `crates/astria-napi/tests/`.
 - **Security:** never shell out with string interpolation, never read or store secret *values* (env var *names* are fine), validate URLs against the SSRF rules in `crates/astria-ingest`, and render exported labels as text. See [SECURITY.md](SECURITY.md) for the threat model.
 - **Docs:** user-facing changes update `website/docs/`; the README links out to the docs rather than duplicating them.
+- **Agent context:** code shape belongs in astria, intent in OpenViking; see [docs/context-boundaries.md](docs/context-boundaries.md).
 
 ## Licensing and the CLA
 

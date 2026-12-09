@@ -140,6 +140,10 @@ jobs:
           node-version: '22'
       - name: Docs vs code drift guard
         run: node scripts/check-docs-sync.mjs
+      - name: Release version metadata agrees
+        # The same check release.yml runs before its build matrix, so drift is
+        # caught on the push that causes it instead of at tag time.
+        run: node scripts/check-release-versions.mjs
       - name: Install viewer toolchain
         # esbuild is needed to rebuild the viewer bundle for the drift check.
         run: npm install --no-audit --no-fund

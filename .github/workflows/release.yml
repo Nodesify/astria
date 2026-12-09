@@ -63,78 +63,12 @@ jobs:
         # Tag-gated for the same reason as the tag/version check above.
         if: startsWith(github.ref, 'refs/tags/v')
         run: node scripts/extract-changelog.mjs "${GITHUB_REF_NAME#v}" --check
-      - name: Verify MCP Registry server.json matches the tag
-        # The official MCP Registry requires server.json, package.json and the
-        # npm package to agree on version AND name. v1.0.9 shipped a lowercase
-        # mcpName that could never validate against the io.github.Nodesify/*
-        # OIDC grant — and because npm is immutable, the mismatch was only
-        # discoverable after publish, unfixable without burning a version.
-        # Check every field the registry compares before the build matrix
-        # spends 30+ minutes.
-        run: |
-          node - <<'EOF'
-          const fs = require('fs');
-          const server = JSON.parse(fs.readFileSync('server.json', 'utf8'));
-          const pkg = JSON.parse(fs.readFileSync('packages/astria-cli/package.json', 'utf8'));
-          const problems = [];
-          if (server.version !== pkg.version)
-            problems.push(`server.json version ${server.version} != package.json version ${pkg.version}`);
-          if (!pkg.mcpName)
-            problems.push('package.json declares no mcpName for the registry namespace');
-          if (server.name !== pkg.mcpName)
-            problems.push(`server.json name ${server.name} != package.json mcpName ${pkg.mcpName}`);
-          const npm = (server.packages || []).find((p) => p.registryType === 'npm');
-          if (!npm) {
-            problems.push('server.json declares no npm package entry');
-          } else {
-            if (npm.identifier !== pkg.name)
-              problems.push(`server.json npm identifier ${npm.identifier} != package.json name ${pkg.name}`);
-            if (npm.version !== pkg.version)
-              problems.push(`server.json npm version ${npm.version} != package.json version ${pkg.version}`);
-          }
-          for (const p of problems) console.error(`::error::${p}`);
-          if (problems.length) process.exit(1);
-          console.log(`server.json matches package.json: ${server.name} @ ${pkg.version}`);
-          EOF
-      - name: Verify the Claude Code plugin and the platform packages match the version
-        # The plugin is installed from this repository (`/plugin marketplace
-        # add Nodesify/astria`) and is updated by its version. That version
-        # was bumped at every release up to 1.4.0, and then no step of the
-        # procedure named it: 1.6.0, 1.7.0 and 1.7.1 shipped with the plugin
-        # still at 1.4.0. The platform manifests under packages/astria-cli/npm
-        # stayed at 1.5.0, a version that was never published; the release
-        # regenerates them, so only the repository was wrong. Both are
-        # compared here, in every rehearsal and on every tag.
-        run: |
-          node - <<'EOF'
-          const fs = require('fs');
-          const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
-          const pkg = read('packages/astria-cli/package.json');
-          const problems = [];
-          const plugin = read('.claude-plugin/plugin.json');
-          const marketplace = read('.claude-plugin/marketplace.json');
-          if (plugin.version !== pkg.version)
-            problems.push(`.claude-plugin/plugin.json version ${plugin.version} != package.json version ${pkg.version}`);
-          const entry = (marketplace.plugins || []).find((p) => p.name === plugin.name);
-          if (!entry)
-            problems.push(`.claude-plugin/marketplace.json lists no plugin named ${plugin.name}`);
-          else if (entry.version !== pkg.version)
-            problems.push(`.claude-plugin/marketplace.json lists ${plugin.name} at ${entry.version}, package.json is ${pkg.version}`);
-          if (marketplace.metadata?.version !== pkg.version)
-            problems.push(`.claude-plugin/marketplace.json metadata version ${marketplace.metadata?.version} != package.json version ${pkg.version}`);
-          const npmDir = 'packages/astria-cli/npm';
-          const platforms = fs.existsSync(npmDir) ? fs.readdirSync(npmDir) : [];
-          if (platforms.length !== 7)
-            problems.push(`${npmDir} holds ${platforms.length} platform manifests, expected 7`);
-          for (const platform of platforms) {
-            const manifest = read(`${npmDir}/${platform}/package.json`);
-            if (manifest.version !== pkg.version)
-              problems.push(`${npmDir}/${platform}/package.json version ${manifest.version} != package.json version ${pkg.version}`);
-          }
-          for (const p of problems) console.error(`::error::${p}`);
-          if (problems.length) process.exit(1);
-          console.log(`Claude Code plugin and ${platforms.length} platform packages match package.json: ${pkg.version}`);
-          EOF
+      - name: Verify release metadata matches the version
+        # One implementation, shared with CI (scripts/check-release-versions.mjs):
+        # plugin.json, both marketplace declarations, server.json (name, version,
+        # npm identifier), the seven platform manifests, optionalDependencies and
+        # the lockfile's CLI entry must agree before the build matrix runs.
+        run: node scripts/check-release-versions.mjs
 
   build:
     runs-on: ${{ matrix.os }}

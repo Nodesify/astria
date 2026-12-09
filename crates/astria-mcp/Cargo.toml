@@ -18,6 +18,7 @@ astria-core = { workspace = true }
 astria-paths = { workspace = true }
 astria-query = { workspace = true }
 astria-analyze = { workspace = true }
+astria-detect = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

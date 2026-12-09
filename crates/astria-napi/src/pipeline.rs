@@ -769,7 +769,7 @@ pub fn load_graph_db(root: &Path) -> astria_core::Result<Connection> {
     let p = root.join(".astria").join("db.sqlite");
     if !p.exists() {
         return Err(astria_core::AstriaError::Graph(format!(
-            "No graph found at {} — run `astria run <path>` first",
+            "No graph found at {} — run `astria setup` (or `astria run <path>`) first",
             p.display()
         )));
     }

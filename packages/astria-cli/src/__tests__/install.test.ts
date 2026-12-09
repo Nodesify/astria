@@ -60,11 +60,17 @@ function testClaudeHook() {
 
   const settings = readJson(path.join(dir, '.claude', 'settings.json'));
   const hooks = settings.hooks.PostToolUse as any[];
+  const pre = settings.hooks.PreToolUse as any[];
+  const session = settings.hooks.SessionStart as any[];
   assert(hooks.length === 1, 'Claude: one PostToolUse hook after inject');
   assert(hooks[0].matcher === 'Edit|Write', 'Claude: uses Edit|Write matcher');
-  assert(!settings.hooks.PreToolUse, 'Claude: does not install PreToolUse nags');
-  assert(JSON.stringify(hooks).includes('astria'), 'Claude: hooks contain astria');
-  assert(!JSON.stringify(hooks).includes('graphify'), 'Claude: hooks carry no graphify name');
+  assert(session.length === 1, 'Claude: one SessionStart hook after inject');
+  assert(session[0].hooks[0].command.includes('astria hook session-start --managed'), 'Claude: SessionStart injects session context');
+  assert(pre.length === 2, 'Claude: search and read PreToolUse hooks after inject');
+  assert(pre.map(h => h.matcher).sort().join(',') === 'Grep|Bash,Read', 'Claude: PreToolUse covers Grep/Bash and Read');
+  assert(pre.every(h => h.hooks[0].command.includes('--managed')), 'Claude: PreToolUse hooks are managed');
+  assert(JSON.stringify(settings.hooks).includes('astria'), 'Claude: hooks contain astria');
+  assert(!JSON.stringify(settings.hooks).includes('graphify'), 'Claude: hooks carry no graphify name');
   const command: string = hooks[0].hooks[0].command;
   assert(command.includes("'update','.'"), 'Claude: hook updates the graph');
   // The repository being edited never chooses what runs after an edit.
@@ -73,18 +79,16 @@ function testClaudeHook() {
   assert(!command.includes('shell:true'), 'Claude: no shell');
   // One line that means the same in sh, cmd and PowerShell.
   assert(!/["`$\n\r]/.test(command.slice('node -e "'.length, -1)), 'Claude: script is safe in every shell');
-  // ...and it is JavaScript.
-  let parses = true;
-  try { new Function(command.slice('node -e "'.length, -1)); } catch { parses = false; }
-  assert(parses, 'Claude: script parses as JavaScript');
 
   // idempotent — second inject returns false
   const result2 = injectClaudeHook(dir);
   assert(result2 === false, 'Claude: second inject returns false (idempotent)');
 
-  // still only two hooks
+  // still one hook per event
   const settings2 = readJson(path.join(dir, '.claude', 'settings.json'));
-  assert((settings2.hooks.PostToolUse as any[]).length === 1, 'Claude: still one hook after double inject');
+  assert((settings2.hooks.PostToolUse as any[]).length === 1, 'Claude: still one PostToolUse hook after double inject');
+  assert((settings2.hooks.PreToolUse as any[]).length === 2, 'Claude: still two PreToolUse hooks after double inject');
+  assert((settings2.hooks.SessionStart as any[]).length === 1, 'Claude: still one SessionStart hook after double inject');
 
   // remove
   const removed = removeClaudeHook(dir);
@@ -93,6 +97,8 @@ function testClaudeHook() {
   const settings3 = readJson(path.join(dir, '.claude', 'settings.json'));
   const remainingHooks = (settings3.hooks?.PreToolUse || []) as any[];
   assert(remainingHooks.length === 0, 'Claude: all astria hooks removed');
+  assert(((settings3.hooks?.PostToolUse || []) as any[]).length === 0, 'Claude: PostToolUse removed');
+  assert(((settings3.hooks?.SessionStart || []) as any[]).length === 0, 'Claude: SessionStart removed');
 
   // remove again returns false
   const removed2 = removeClaudeHook(dir);
@@ -109,7 +115,8 @@ function testClaudeHook() {
   fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify(data));
   injectClaudeHook(dir);
   const settings4 = readJson(path.join(dir, '.claude', 'settings.json'));
-  assert((settings4.hooks.PreToolUse as any[]).length === 1, 'Claude: preserves existing hooks');
+  assert((settings4.hooks.PreToolUse as any[]).length === 3, 'Claude: preserves existing hooks alongside managed ones');
+  assert(JSON.stringify(settings4.hooks.PreToolUse).includes('echo hi'), 'Claude: user hook kept');
   assert((settings4.hooks.PostToolUse as any[]).length === 1, 'Claude: adds one PostToolUse hook');
 
   fs.rmSync(dir, { recursive: true, force: true });

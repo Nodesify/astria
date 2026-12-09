@@ -438,7 +438,7 @@ pub fn ingest_scip(root: String, scip_path: String) -> napi::Result<IngestCounts
     let astria_dir = root_pb.join(".astria");
     if !astria_dir.exists() {
         return Err(napi::Error::from_reason(format!(
-            "No graph found at {} — run `astria run <path>` first",
+            "No graph found at {} — run `astria setup` (or `astria run <path>`) first",
             astria_dir.display()
         )));
     }
@@ -465,7 +465,7 @@ pub fn ingest_postgres(root: String, dsn: String) -> napi::Result<IngestCountsJs
     let astria_dir = root_pb.join(".astria");
     if !astria_dir.exists() {
         return Err(napi::Error::from_reason(format!(
-            "No graph found at {} — run `astria run <path>` first",
+            "No graph found at {} — run `astria setup` (or `astria run <path>`) first",
             astria_dir.display()
         )));
     }
@@ -523,7 +523,7 @@ pub fn scip_index(root: String, options: Option<ScipRegisterJs>) -> napi::Result
     let astria_dir = project.join(".astria");
     if !astria_dir.exists() {
         return Err(napi::Error::from_reason(format!(
-            "No graph found at {} — run `astria run <path>` first",
+            "No graph found at {} — run `astria setup` (or `astria run <path>`) first",
             astria_dir.display()
         )));
     }
@@ -645,7 +645,7 @@ pub fn scip_remove(root: String, id: String) -> napi::Result<bool> {
     let astria_dir = project.join(".astria");
     if !astria_dir.exists() {
         return Err(napi::Error::from_reason(format!(
-            "No graph found at {} — run `astria run <path>` first",
+            "No graph found at {} — run `astria setup` (or `astria run <path>`) first",
             astria_dir.display()
         )));
     }
@@ -1876,7 +1876,7 @@ pub fn run_mcp_server(root: String) -> napi::Result<()> {
     let db_path = root_pb.join(".astria").join("db.sqlite");
     if !db_path.exists() {
         return Err(napi::Error::from_reason(format!(
-            "No graph found at {} — run `astria run <path>` first",
+            "No graph found at {} — run `astria setup` (or `astria run <path>`) first",
             db_path.display()
         )));
     }

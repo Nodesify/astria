@@ -154,6 +154,46 @@ const CLAUDE_POST_UPDATE_HOOK = {
   }],
 };
 
+// Session context and graph-first nudges. `--managed` is what uninstall and
+// upgrade match on: a user's own `astria hook-guard …` command is preserved.
+const CLAUDE_SESSION_START_HOOK = {
+  hooks: [{
+    type: 'command',
+    command: 'astria hook session-start --managed',
+  }],
+};
+
+const CLAUDE_PRE_SEARCH_HOOK = {
+  matcher: 'Grep|Bash',
+  hooks: [{
+    type: 'command',
+    command: 'astria hook-guard search --managed',
+  }],
+};
+
+const CLAUDE_PRE_READ_HOOK = {
+  matcher: 'Read',
+  hooks: [{
+    type: 'command',
+    command: 'astria hook-guard read --managed',
+  }],
+};
+
+const isManagedClaudeHook = (h: any): boolean => {
+  const s: string = JSON.stringify(h?.hooks ?? null);
+  return s.includes('astria hook') && s.includes('--managed');
+};
+
+/// Key-order-insensitive comparison: inject re-appends hooks, which can move
+/// object keys even when the hook set is unchanged.
+function stable(value: any): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
 /// A PostToolUse hook this installer wrote before 1.7.1, which let the
 /// repository choose the CLI. It is replaced, not left in place.
 const isUnsafeClaudeHook = (h: any): boolean => {
@@ -165,23 +205,36 @@ export function injectClaudeHook(projectDir: string): boolean {
   const settingsPath = path.join(projectDir, '.claude', 'settings.json');
   const data = readJson(settingsPath);
   if (!data.hooks) data.hooks = {};
+  const before = stable(data.hooks);
 
-  const pre = (data.hooks.PreToolUse || []) as any[];
-  const hadLegacyPre = pre.some((h: any) => isLegacy(JSON.stringify(h.hooks)));
-  // Remove pre-1.0 graphify nags when upgrading.
-  data.hooks.PreToolUse = pre.filter((h: any) => !isLegacy(JSON.stringify(h.hooks)));
-  if (data.hooks.PreToolUse.length === 0) delete data.hooks.PreToolUse;
+  const keep = (event: string, drop: (h: any) => boolean) => {
+    const entries = (data.hooks[event] || []) as any[];
+    const kept = entries.filter((h: any) => !isLegacy(JSON.stringify(h.hooks)) && !drop(h));
+    if (kept.length) data.hooks[event] = kept;
+    else delete data.hooks[event];
+    return kept;
+  };
 
+  // SessionStart injects a budgeted repo map and graph-first guidance; the
+  // CLI command dedupes plugin hooks and settings hooks for the same event.
+  const session = keep('SessionStart', isManagedClaudeHook);
+  data.hooks.SessionStart = [...session, CLAUDE_SESSION_START_HOOK];
+
+  // PreToolUse nudges grep/rg toward the graph and discloses staleness on a
+  // Read. Managed entries are replaced; a user's own guard command survives.
+  const pre = keep('PreToolUse', isManagedClaudeHook);
+  data.hooks.PreToolUse = [...pre, CLAUDE_PRE_SEARCH_HOOK, CLAUDE_PRE_READ_HOOK];
+
+  // PostToolUse refreshes the graph after edits, debounced and detached.
   const post = (data.hooks.PostToolUse || []) as any[];
-  const hadLegacyPost = post.some((h: any) => isLegacy(JSON.stringify(h.hooks)));
-  const hadUnsafePost = post.some(isUnsafeClaudeHook);
-  const kept = post.filter((h: any) => !isLegacy(JSON.stringify(h.hooks)) && !isUnsafeClaudeHook(h));
-  const hadPost = kept.some((h: any) => isCurrent(JSON.stringify(h.hooks)));
-  if (!hadPost) kept.push(CLAUDE_POST_UPDATE_HOOK);
+  const kept = post.filter((h: any) => !isLegacy(JSON.stringify(h.hooks)) && !isUnsafeClaudeHook(h) && !isCurrent(JSON.stringify(h.hooks)));
+  kept.push(CLAUDE_POST_UPDATE_HOOK);
   data.hooks.PostToolUse = kept;
+
+  const changed = stable(data.hooks) !== before;
   if (Object.keys(data.hooks).length === 0) delete data.hooks;
   writeJson(settingsPath, data);
-  return !hadPost || hadLegacyPre || hadLegacyPost || hadUnsafePost;
+  return changed;
 }
 
 export function removeClaudeHook(projectDir: string): boolean {
@@ -191,11 +244,11 @@ export function removeClaudeHook(projectDir: string): boolean {
   const data = readJson(settingsPath);
   if (!data.hooks) return false;
 
-  const before = JSON.stringify(data.hooks);
-  for (const event of ['PreToolUse', 'PostToolUse']) {
+  const before = stable(data.hooks);
+  for (const event of ['PreToolUse', 'PostToolUse', 'SessionStart']) {
     if (data.hooks[event]) {
       data.hooks[event] = (data.hooks[event] as any[]).filter((h: any) =>
-        !isAnyEra(JSON.stringify(h.hooks))
+        !isAnyEra(JSON.stringify(h.hooks)) && !isManagedClaudeHook(h)
       );
       if (data.hooks[event].length === 0) delete data.hooks[event];
     }
@@ -204,7 +257,7 @@ export function removeClaudeHook(projectDir: string): boolean {
     delete data.hooks;
   }
   writeJson(settingsPath, data);
-  return JSON.stringify(data.hooks) !== before;
+  return stable(data.hooks) !== before;
 }
 
 // ---- Codex (.codex/hooks.json) ----
@@ -384,7 +437,7 @@ export function removeOpenCodePlugin(projectDir: string): boolean {
 
 // ---- Cursor (.cursor/rules/astria.mdc) ----
 
-const CURSOR_RULE = `---
+export const CURSOR_RULE = `---
 description: astria knowledge graph context
 alwaysApply: true
 ---
@@ -1051,7 +1104,7 @@ export function generatedIntegrationFiles(root: string, platform: string, user: 
 
 // ---- Kiro (.kiro/steering/astria.md) ----
 
-const KIRO_STEERING = `---
+export const KIRO_STEERING = `---
 inclusion: always
 ---
 
