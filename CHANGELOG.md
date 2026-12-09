@@ -4,7 +4,7 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.11.0] — 2026-12-09
 
 - `astria setup`: detect installed agents (binaries and configuration
   directories), install the selected integrations, build the graph when it is
@@ -28,6 +28,10 @@ this file is the per-version summary.
 - `astria version` and clearer `--help` (sorted commands, examples, help after
   an unknown command); `astria doctor` checks source freshness and managed
   Claude hooks.
+- Skill template: the installed `SKILL.md` frontmatter now quotes its
+  `description`. The unquoted `Trigger: /astria` colon made the frontmatter
+  unparseable (`nested mappings are not allowed in compact mappings`), so
+  every agent rejected the installed skill on load instead of listing it.
 
 ## [1.10.0] — 2026-12-07
 
@@ -1090,3 +1094,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.9.1]: https://github.com/Nodesify/astria/compare/v1.9.0...v1.9.1
 
 [1.10.0]: https://github.com/Nodesify/astria/compare/v1.9.1...v1.10.0
+
+[1.11.0]: https://github.com/Nodesify/astria/compare/v1.10.0...v1.11.0
