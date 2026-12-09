@@ -4,6 +4,13 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- Security: the session-start dedupe marker now lives under the project's
+  `.astria/session-start/` instead of a predictable file in the OS temp dir
+  (CodeQL `js/insecure-temporary-file`); the agent-ablation scratch root
+  defaults to the gitignored `bench-work/agent-ablation/` for the same reason.
+
 ## [1.11.0] — 2026-12-09
 
 - `astria setup`: detect installed agents (binaries and configuration
