@@ -7,11 +7,12 @@
  * Usage: node scripts/agent-ablation/score.mjs [--root <dir>]
  */
 import { readFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const rootArg = process.argv.indexOf('--root');
-const runRoot = rootArg !== -1 ? process.argv[rootArg + 1] : path.join(os.tmpdir(), 'astria-ablation');
+// Scratch root defaults to the gitignored bench-work/, not the shared OS temp dir.
+const runRoot = rootArg !== -1 ? process.argv[rootArg + 1] : path.join(fileURLToPath(new URL('../..', import.meta.url)), 'bench-work', 'agent-ablation');
 const read = (name) => JSON.parse(readFileSync(path.join(runRoot, name), 'utf8'));
 
 const mapping = read('blind-map.json');

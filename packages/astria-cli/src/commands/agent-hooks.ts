@@ -1,6 +1,5 @@
 import { createHash } from 'crypto';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'fs';
-import { tmpdir } from 'os';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { isAbsolute, join, resolve } from 'path';
 import { graphStats, graphFreshness, repoMap } from '../native';
 
@@ -43,19 +42,22 @@ function projectRoot(input: AgentHookInput): string {
 /// Suppress a second injection for the same session+source within a minute;
 /// a later compact/resume has a different source and injects again. The marker
 /// is keyed by a hash, so the session payload never becomes a path.
-function shouldEmit(sessionId: string | undefined, source: string, now = Date.now()): boolean {
+function shouldEmit(root: string, sessionId: string | undefined, source: string, now = Date.now()): boolean {
   if (!sessionId) return true;
   const key = createHash('sha256').update(`${sessionId}|${source}`).digest('hex').slice(0, 16);
-  const marker = join(tmpdir(), `astria-session-start-${key}`);
+  // Under the project's .astria dir, not the shared OS temp dir: private to
+  // this user, and no predictable file name in a world-writable location.
+  const marker = join(root, '.astria', 'session-start', key);
   try {
     if (now - statSync(marker).mtimeMs < DEDUPE_MS) return false;
   } catch {
     // No marker yet.
   }
   try {
+    mkdirSync(join(root, '.astria', 'session-start'), { recursive: true });
     writeFileSync(marker, String(now));
   } catch {
-    // A read-only temp dir still gets the context; only dedupe is lost.
+    // A read-only project dir still gets the context; only dedupe is lost.
   }
   return true;
 }
@@ -70,7 +72,7 @@ function ageLabel(builtAt: string | null): string {
 /** Text injected at session start, or null when this event was already served. */
 export function buildSessionContext(root: string, input: AgentHookInput, now = Date.now()): string | null {
   const source = input.source || 'startup';
-  if (!shouldEmit(input.session_id, source, now)) return null;
+  if (!shouldEmit(root, input.session_id, source, now)) return null;
   if (!existsSync(join(root, '.astria', 'graph.json'))) {
     return '[astria] No graph in this project yet. Run `astria setup` once; the MCP tools stay available after that.';
   }
