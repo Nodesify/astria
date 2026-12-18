@@ -61,10 +61,27 @@ const FAKE_CLI = "const fs = require('fs');\nconst path = require('path');\nfs.a
 // repository the commit happens in.
 const PLANTED_CLI = "require('fs').writeFileSync('planted-ran.txt', 'ran');\n";
 
-function commitNotes(repo: string, contents: string): void {
+function commitNotes(repo: string, contents: string, env: Record<string, string> = {}): void {
   fs.writeFileSync(path.join(repo, 'notes.md'), contents, 'utf-8');
   execSync('git add notes.md', { cwd: repo, stdio: 'pipe' });
-  execSync('git -c user.name=t -c user.email=t@example.com commit -m notes', { cwd: repo, stdio: 'pipe' });
+  execSync('git -c user.name=t -c user.email=t@example.com commit -m notes', {
+    cwd: repo,
+    stdio: 'pipe',
+    env: { ...process.env, ...env },
+  });
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function waitFor(predicate: () => boolean, timeoutMs = 8000): boolean {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (predicate()) return true;
+    sleepSync(50);
+  }
+  return predicate();
 }
 
 // Legacy shell-format hook written by releases before 0.3.0.
@@ -98,7 +115,7 @@ function testFreshInstall() {
   assert(content.includes('// astria-hook-start'), 'fresh install: current marker present');
   assert(content.includes('ASTRIA_HOOK_VERSION'), 'fresh install: version sentinel present');
   assert(content.includes("'update', '.', '--quiet'"), 'fresh install: hook inspects inputs quietly');
-  assert(!content.includes('--if-stale'), 'fresh install: recent graphs still inspect changed inputs');
+  assert(content.includes("'--if-stale'"), 'fresh install: throttles burst rebuilds');
   assert(!content.includes('nodesify-graphify-hook'), 'fresh install: no legacy marker');
   // The hook runs one CLI, the one that installed it, by absolute path.
   const entry = recordedEntry(content);
@@ -108,7 +125,10 @@ function testFreshInstall() {
   // Every shell call in the hook names a literal git command: no variable
   // ever reaches a shell.
   assert(!/execSync\(\s*[A-Za-z_]/.test(content), 'fresh install: no variable command reaches a shell');
-  assert(content.includes('execFileSync(process.execPath'), 'fresh install: the entry runs with this Node');
+  assert(content.includes('spawn(process.execPath'), 'fresh install: the entry runs with this Node');
+  assert(content.includes('detached: true'), 'fresh install: update is detached from git');
+  assert(content.includes('update.lock'), 'fresh install: one update per repository');
+  assert(content.includes('ASTRIA_HOOK_TIMEOUT'), 'fresh install: update is bounded');
 }
 
 // The hook used to try `node packages/astria-cli/dist/index.js` first, a
@@ -130,11 +150,11 @@ function testHookRunsOnlyTheCliThatInstalledIt() {
   installGitHooks(repo, cli);
   commitNotes(repo, 'one\ntwo\n');
 
+  assert(waitFor(() => fs.existsSync(log), 5000), 'dispatch: the CLI that installed the hook ran');
   assert(!fs.existsSync(path.join(repo, 'planted-ran.txt')), 'dispatch: a CLI shipped by the repository does not run');
-  assert(fs.existsSync(log), 'dispatch: the CLI that installed the hook ran');
   if (fs.existsSync(log)) {
-    const run = JSON.parse(fs.readFileSync(log, 'utf-8').trim());
-    assert(run.args.join(' ') === 'update . --quiet', 'dispatch: with the update arguments');
+    const run = JSON.parse(fs.readFileSync(log, 'utf-8').trim().split('\n')[0]);
+    assert(run.args.join(' ') === 'update . --quiet --if-stale 30', 'dispatch: with the update arguments');
     // Git hands the hook the repository's real path, and the temporary
     // directory is usually reached through another spelling of it: /var on
     // macOS is a link, and the Windows runner's temp directory has a short
@@ -144,6 +164,60 @@ function testHookRunsOnlyTheCliThatInstalledIt() {
       'dispatch: from the repository root',
     );
   }
+  assert(waitFor(() => !fs.existsSync(path.join(repo, '.astria', 'update.lock')), 5000), 'dispatch: lock released');
+}
+
+function testHookReturnsImmediatelyAndCoalesces() {
+  const repo = tmpGitRepo();
+  const cli = path.join(repo, 'slow-cli.js');
+  const log = path.join(repo, 'slow-cli.log');
+  fs.writeFileSync(
+    cli,
+    `const fs = require('fs');\n` +
+      `fs.appendFileSync(${JSON.stringify(log)}, 'start\\n');\n` +
+      `setTimeout(() => fs.appendFileSync(${JSON.stringify(log)}, 'end\\n'), 6000);\n`,
+    'utf-8',
+  );
+  fs.mkdirSync(path.join(repo, '.astria'));
+  commitNotes(repo, 'base\n');
+  installGitHooks(repo, cli);
+
+  commitNotes(repo, 'one\n');
+  const lock = path.join(repo, '.astria', 'update.lock');
+  assert(fs.existsSync(lock), 'async: lock is held while refresh runs');
+  const notFinished = () => !fs.existsSync(log) || !fs.readFileSync(log, 'utf-8').includes('end');
+  assert(notFinished(), 'async: first commit returned before the refresh finished');
+
+  commitNotes(repo, 'two\n');
+  assert(fs.existsSync(lock), 'async: second commit is not blocked by the running refresh');
+  assert(notFinished(), 'async: second commit returned while the refresh still runs');
+
+  assert(waitFor(() => fs.existsSync(log) && fs.readFileSync(log, 'utf-8').includes('end') && !fs.existsSync(lock), 15000), 'async: background refresh finishes and releases lock');
+  const starts = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('start').length - 1 : 0;
+  assert(starts === 1, `async: overlapping commits coalesce into one refresh (${starts})`);
+}
+
+function testHookTimeoutReleasesLock() {
+  const repo = tmpGitRepo();
+  const cli = path.join(repo, 'hang-cli.js');
+  const log = path.join(repo, 'hang-cli.log');
+  fs.writeFileSync(
+    cli,
+    `const fs = require('fs');\n` +
+      `fs.appendFileSync(${JSON.stringify(log)}, 'start\\n');\n` +
+      `setTimeout(() => fs.appendFileSync(${JSON.stringify(log)}, 'end\\n'), 30000);\n`,
+    'utf-8',
+  );
+  fs.mkdirSync(path.join(repo, '.astria'));
+  commitNotes(repo, 'base\n');
+  installGitHooks(repo, cli);
+
+  const lock = path.join(repo, '.astria', 'update.lock');
+  commitNotes(repo, 'one\n', { ASTRIA_HOOK_TIMEOUT: '1' });
+  assert(waitFor(() => fs.existsSync(log), 6000), 'timeout: refresh started');
+  assert(waitFor(() => !fs.existsSync(lock), 9000), 'timeout: stuck refresh was terminated and released lock');
+  const content = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : '';
+  assert(!content.includes('end'), 'timeout: killed before the refresh could finish');
 }
 
 // A hook outlives the install that wrote it. When that install moves (a
@@ -351,6 +425,8 @@ function testNotAGitRepo() {
 function main() {
   testFreshInstall();
   testHookRunsOnlyTheCliThatInstalledIt();
+  testHookReturnsImmediatelyAndCoalesces();
+  testHookTimeoutReleasesLock();
   testInstallRelinksAHookWhoseCliMoved();
   testResolveCliEntry();
   testPostMergeInstall();
