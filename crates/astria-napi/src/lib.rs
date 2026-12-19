@@ -1189,7 +1189,11 @@ pub fn verify_source_commit(root: String) -> napi::Result<SourceCoverageJs> {
         hasher.update([0u8]);
         hasher.update(&bytes);
         let actual = format!("{:x}", hasher.finalize());
-        if !actual.eq_ignore_ascii_case(recorded) {
+        // Code files store the detected language after the digest
+        // (`<sha256>:<Language>`) so extraction can invalidate on language
+        // changes. Compare only the digest against the freshly hashed bytes.
+        let recorded_hash = recorded.split(':').next().unwrap_or(recorded.as_str());
+        if !actual.eq_ignore_ascii_case(recorded_hash) {
             coverage.files_mismatched += 1;
             if samples.len() < 5 {
                 samples.push(format!("{path:?} changed"));
@@ -2350,7 +2354,8 @@ mod tests {
         hasher.update(version.as_bytes());
         hasher.update([0u8]);
         hasher.update(b"def a(): pass\n");
-        let content_hash = format!("{:x}", hasher.finalize());
+        // Code files record the detected language after the digest.
+        let content_hash = format!("{:x}:Python", hasher.finalize());
         // Manifest rows are relative to the project root, as the pipeline
         // writes them.
         let manifest_path = "main.py".to_string();
