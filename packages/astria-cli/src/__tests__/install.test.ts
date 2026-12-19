@@ -243,9 +243,9 @@ function testCursorRule() {
   assert(fs.existsSync(rulePath), 'Cursor: rule file created');
   const content = fs.readFileSync(rulePath, 'utf-8');
   assert(content.includes('alwaysApply: true'), 'Cursor: rule has alwaysApply');
-  assert(content.includes('MUST read'), 'Cursor: rule uses MUST language');
-  assert(content.includes('astria query'), 'Cursor: rule mentions query command');
-  assert(content.includes('.astria/graph_report.md'), 'Cursor: rule reads .astria report');
+  assert(content.includes('astria status'), 'Cursor: rule checks graph availability');
+  assert(content.includes('query_graph'), 'Cursor: rule mentions query tool');
+  assert(content.includes('verify evidence in source'), 'Cursor: rule calls for source verification');
 
   const result2 = injectCursorRule(dir);
   assert(result2 === false || result2 === true, 'Cursor: re-inject does not duplicate');
@@ -273,8 +273,8 @@ function testKiroSteering() {
   assert(fs.existsSync(steerPath), 'Kiro: steering file created');
   const content = fs.readFileSync(steerPath, 'utf-8');
   assert(content.includes('inclusion: always'), 'Kiro: steering has inclusion: always');
-  assert(content.includes('MUST read'), 'Kiro: steering uses MUST language');
-  assert(content.includes('astria query'), 'Kiro: steering mentions query command');
+  assert(content.includes('astria status'), 'Kiro: steering checks graph availability');
+  assert(content.includes('query_graph'), 'Kiro: steering mentions query tool');
 
   const result2 = injectKiroSteering(dir);
   assert(result2 === false || result2 === true, 'Kiro: re-inject does not duplicate');
@@ -609,9 +609,9 @@ function testMarkdownInject() {
   for (const tool of ['repo_map', 'query_graph', 'explain', 'get_neighbors', 'shortest_path', 'affected', 'god_nodes', 'list_communities', 'graph_stats', 'health']) {
     assert(PROJECT_MD_SECTION.includes(tool), `PROJECT_MD_SECTION names the ${tool} MCP tool`);
   }
-  assert(PROJECT_MD_SECTION.includes('astria query'), 'PROJECT_MD_SECTION names CLI path');
+  assert(PROJECT_MD_SECTION.includes('astria map, query'), 'PROJECT_MD_SECTION names CLI path');
   assert(PROJECT_MD_SECTION.includes('affected'), 'PROJECT_MD_SECTION covers change impact');
-  assert(PROJECT_MD_SECTION.includes('.astria/'), 'PROJECT_MD_SECTION points at .astria/');
+  assert(PROJECT_MD_SECTION.includes('astria status'), 'PROJECT_MD_SECTION checks graph availability');
   assert(!PROJECT_MD_SECTION.includes('graphify'), 'PROJECT_MD_SECTION carries no graphify name');
 
   // injectSection creates file with content
