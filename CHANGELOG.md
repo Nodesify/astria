@@ -4,7 +4,7 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.11.2] — 2026-12-19
 
 - `astria merge-gate`: `graph-covers-head` no longer reports code files as
   drifted when their manifest hash carries the `:Language` suffix; source
@@ -1118,3 +1118,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.11.0]: https://github.com/Nodesify/astria/compare/v1.10.0...v1.11.0
 
 [1.11.1]: https://github.com/Nodesify/astria/compare/v1.11.0...v1.11.1
+
+[1.11.2]: https://github.com/Nodesify/astria/compare/v1.11.1...v1.11.2
