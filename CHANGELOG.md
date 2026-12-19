@@ -4,8 +4,14 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
-## [Unreleased]
+## [1.11.1] — 2026-12-19
 
+- Git hooks: `post-commit`, `post-checkout` and `post-merge` run the graph
+  refresh detached in the background, so a slow or stuck `astria update` no
+  longer blocks commits, pushes, checkouts or merges. A per-repository
+  `.astria/update.lock` coalesces concurrent triggers, `--if-stale 30`
+  throttles bursts, a 15-minute watchdog (`ASTRIA_HOOK_TIMEOUT`) terminates
+  stuck runs and releases the lock, and output goes to `.astria/update.log`.
 - Security: the session-start dedupe marker now lives under the project's
   `.astria/session-start/` instead of a predictable file in the OS temp dir
   (CodeQL `js/insecure-temporary-file`); the agent-ablation scratch root
@@ -1103,3 +1109,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.10.0]: https://github.com/Nodesify/astria/compare/v1.9.1...v1.10.0
 
 [1.11.0]: https://github.com/Nodesify/astria/compare/v1.10.0...v1.11.0
+
+[1.11.1]: https://github.com/Nodesify/astria/compare/v1.11.0...v1.11.1

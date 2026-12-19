@@ -148,6 +148,15 @@ Each watch rebuild runs as a child `astria update`; a bound keeps one hung rebui
 |---|---|
 | `ASTRIA_REBUILD_TIMEOUT` | Seconds a single watch rebuild may run before it is terminated (default `600`; `0` disables the bound). The watcher reports the termination and continues with the next queued rebuild; the `--timeout` flag overrides |
 
+## Git hooks
+
+`astria hook install` writes `post-commit`, `post-checkout` and `post-merge` hooks that run `astria update . --quiet` in a detached worker, so Git operations do not wait for the refresh. A lock directory `.astria/update.lock` allows one refresh per repository (overlapping triggers are skipped); output is appended to `.astria/update.log`.
+
+| Variable | Purpose |
+|---|---|
+| `ASTRIA_HOOK_TIMEOUT` | Seconds a hook-triggered refresh may run before it is terminated and its lock released (default `900`) |
+| `ASTRIA_HOOK_IF_STALE` | Minutes passed to `--if-stale` by hook refreshes (default `30`); set `0` to always refresh |
+
 ## Export targets
 
 | Variable | Purpose |
