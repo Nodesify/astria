@@ -46,10 +46,10 @@
     "commander": "^12"
   },
   "devDependencies": {
+    "@napi-rs/cli": "^3.11.1",
+    "@types/node": "^22.20.8",
     "tsx": "^4.23.15",
-    "typescript": "^7",
-    "@types/node": "^22",
-    "@napi-rs/cli": "^3.11.1"
+    "typescript": "^7"
   },
   "engines": {
     "node": ">=22"
@@ -67,12 +67,12 @@
     ]
   },
   "optionalDependencies": {
-    "@nodesify/astria-win32-x64-msvc": "1.11.2",
-    "@nodesify/astria-darwin-x64": "1.11.2",
-    "@nodesify/astria-linux-x64-gnu": "1.11.2",
     "@nodesify/astria-darwin-arm64": "1.11.2",
+    "@nodesify/astria-darwin-x64": "1.11.2",
     "@nodesify/astria-linux-arm64-gnu": "1.11.2",
+    "@nodesify/astria-linux-x64-gnu": "1.11.2",
     "@nodesify/astria-linux-x64-musl": "1.11.2",
-    "@nodesify/astria-win32-arm64-msvc": "1.11.2"
+    "@nodesify/astria-win32-arm64-msvc": "1.11.2",
+    "@nodesify/astria-win32-x64-msvc": "1.11.2"
   }
 }
