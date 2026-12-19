@@ -10,7 +10,7 @@ Workflow:
 
 1. Check the graph with `astria status`. If `.astria/` is missing, run `astria run .` to build it (ask first if the repo looks large); if it is stale relative to the working tree, run `astria update .` first. State which you did.
 2. Orient before diving in: `astria map` gives the PageRank-ranked map with each file's top symbols.
-3. Answer with the narrowest tool: `astria query "<question>"` for where/how questions, `astria explain <node>` for one symbol, `astria path <A> <B>` for how things connect, `astria affected <node>` for change impact, `astria stats` for health. Use `--detail high` when the answer must rest only on declared (EXTRACTED) facts, and say when inferred edges are involved.
+3. Answer with the narrowest tool: `astria query "<question>"` for where/how questions, `astria explain <node>` for one symbol, `astria path <A> <B>` for how things connect, `astria affected <node>` for change impact, `astria status --stats` for health. Use `--detail high` when the answer must rest only on declared (EXTRACTED) facts, and say when inferred edges are involved.
 4. Read the exact `file:line` anchors the graph returns to verify before claiming.
 5. Distinguish what the graph sees from what it cannot: new uncommitted files, generated code, and `.astriaignore`d paths are invisible to it.
 

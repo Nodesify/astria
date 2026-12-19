@@ -1,4 +1,4 @@
-import { affectedNode } from '../native';
+import { affectedNode, graphFreshness } from '../native';
 
 export async function affectedCommand(node: string, opts: {
   graph: string;
@@ -9,10 +9,17 @@ export async function affectedCommand(node: string, opts: {
   try {
     const depth = parseInt(opts.depth, 10) || 2;
     const result = affectedNode(opts.graph, node, depth, opts.relation);
+    let freshness;
+    try {
+      freshness = graphFreshness(opts.graph);
+    } catch {
+      freshness = { status: 'unknown' };
+    }
     if (opts.json) {
       console.log(
         JSON.stringify(
           {
+            freshness, depth, relation: opts.relation,
             seed: result.seed,
             seedLabel: result.seedLabel,
             total: result.total,
@@ -24,8 +31,9 @@ export async function affectedCommand(node: string, opts: {
       );
       return;
     }
+    if (freshness.status !== 'fresh') console.warn(`Source status: ${freshness.status}. Verify against current source.`);
     if (result.total === 0) {
-      console.log(`Nothing references "${result.seedLabel}" — no blast radius.`);
+      console.log(`No indexed references found for "${result.seedLabel}" within depth ${depth}${opts.relation ? " via " + opts.relation : ""}. Runtime dependencies may be missing.`);
       return;
     }
     console.log(`Blast radius of "${result.seedLabel}" (depth ≤ ${depth}): ${result.total} node(s)`);

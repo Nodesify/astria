@@ -69,3 +69,10 @@ export async function updateCommand(path: string, opts: UpdateOptions = {}) {
     process.exitCode = 1;
   }
 }
+
+if (require.main === module && process.send) {
+  process.once('message', ({ root, opts }: { root: string; opts: UpdateOptions }) => {
+    process.disconnect();
+    void updateCommand(root, opts);
+  });
+}

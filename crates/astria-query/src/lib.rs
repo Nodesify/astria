@@ -911,7 +911,7 @@ mod paths;
 mod repo_map;
 
 pub use callflow::callflow_mermaid;
-pub use explain::{explain_with_neighbors, EdgeInfoResult, ExplainResult};
+pub use explain::{explain_filtered, explain_with_neighbors, EdgeInfoResult, ExplainResult};
 pub use learned::normalize_question;
 pub use learned::promote_learned_edges;
 pub(crate) use learned::*;

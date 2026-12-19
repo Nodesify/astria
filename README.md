@@ -30,7 +30,13 @@ npm install -g @nodesify/astria
 
 Node.js >= 22 is required. Prebuilt native binaries ship with the package; installation needs no Rust toolchain. macOS/Linux can also use `brew install nodesify/tap/astria` ([tap](https://github.com/Nodesify/homebrew-tap)).
 
-Then, in a project, run the one-command activation:
+For a Git repository with staged changes, start with `astria risk --staged`.
+It compares source snapshots in memory and reports consumers, related tests
+and coverage gaps. This requires no setup or persistent graph.
+
+For a local index alone use `astria run .`. To also configure agents and
+install Git refresh hooks, run the following command. Use `--no-git-hooks`
+to skip the hooks and `astria --help-all` to discover advanced commands.
 
 ```sh
 astria setup
@@ -40,7 +46,7 @@ It detects installed coding agents, registers the ones it finds, builds the grap
 
 On Linux, the glibc packages (`linux-x64-gnu`, `linux-arm64-gnu`) load on systems with glibc 2.34 or newer — Ubuntu 22.04, Debian 12, RHEL 9 and later — and bring their own ONNX Runtime, so nothing else needs installing. Alpine and other musl systems use `linux-x64-musl`.
 
-Intel Mac (`darwin-x64`), musl Linux and `windows-arm64` builds omit local embeddings because ONNX Runtime has no prebuilt runtime there. Structural analysis works; `run --embed` reports that embeddings are unsupported. Check `astria stats --json` for `embeddingsSupported`.
+Intel Mac (`darwin-x64`), musl Linux and `windows-arm64` builds omit local embeddings because ONNX Runtime has no prebuilt runtime there. Structural analysis works; `run --embed` reports that embeddings are unsupported. Check `astria status --stats --json` for `embeddingsSupported`.
 
 ## Use the graph
 

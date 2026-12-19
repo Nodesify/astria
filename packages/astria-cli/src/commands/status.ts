@@ -1,11 +1,13 @@
+import { refreshState } from './refresh';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { graphStats, graphBuildInfo, graphFreshness, scipList } from '../native';
 
 export async function statusCommand(opts: { graph: string; json?: boolean }) {
   try {
+    const refresh = refreshState(opts.graph);
     if (!existsSync(join(opts.graph, '.astria', 'db.sqlite'))) {
-      console.log(opts.json ? JSON.stringify({ status: 'missing' }) : 'Status: missing — run `astria setup` (or `astria run .`)');
+      console.log(opts.json ? JSON.stringify({ status: 'missing', refresh }) : `Status: missing (refresh: ${refresh}) — run astria run . to index`);
       return;
     }
     const stats = graphStats(opts.graph);
@@ -28,7 +30,7 @@ export async function statusCommand(opts: { graph: string; json?: boolean }) {
     if (freshness.staleExternalIndexes.length) recommendations.push('Regenerate each stale compiler index from current source, then run astria add --scip <index-file> with this project as --graph. Structural update does not regenerate compiler indexes.');
     if (compilerIndexes.some((index) => index.stale > 0)) recommendations.push('Index the changed files again with `astria scip .`, then run `astria update .` so their calls bind to definitions again.');
     const result = {
-      ...freshness,
+      ...freshness, refresh,
       recommendations,
       compilerIndexes,
       compilerIndexesError,
@@ -42,7 +44,7 @@ export async function statusCommand(opts: { graph: string; json?: boolean }) {
     };
     if (opts.json) console.log(JSON.stringify(result, null, 2));
     else {
-      console.log(`Status: ${result.status}`);
+      console.log(`Status: ${result.status} (refresh: ${refresh})`);
       console.log(`Source changes: ${freshness.added} added, ${freshness.modified} modified, ${freshness.deleted} deleted`);
       console.log(`Graph age: ${ageMinutes === null ? 'unknown' : `${Math.round(ageMinutes)} min`}`);
       console.log(`Nodes: ${stats.nodeCount}; edges: ${stats.edgeCount}; communities: ${stats.communityCount}; files: ${stats.fileCount}`);

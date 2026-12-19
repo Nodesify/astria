@@ -81,7 +81,7 @@ LLM usage: 17 API calls, 3366 in / 1675 out tokens
 
 Credential-shaped source text is redacted before retention and semantic requests, and credential literals are excluded from reference identities. This detection covers supported patterns; it is not a guarantee that arbitrary confidential content is safe to send. Choose the files and backend appropriate for your repository.
 
-Run `astria diagnose --graph .` after a failed enrichment attempt to inspect the last per-file semantic coverage: processed/total chunks, cache status, and incomplete reasons. Chunk-limit and provider failures remain failures; partial semantic output is neither published nor cached as a complete result. Correct the cause and retry the update. Coverage describes the last attempt, not successful publication of that attempt.
+Run `astria doctor --integrity --graph .` after a failed enrichment attempt to inspect the last per-file semantic coverage: processed/total chunks, cache status, and incomplete reasons. Chunk-limit and provider failures remain failures; partial semantic output is neither published nor cached as a complete result. Correct the cause and retry the update. Coverage describes the last attempt, not successful publication of that attempt.
 
 ### Thematic community labels — `--label-communities`
 

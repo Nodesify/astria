@@ -8,7 +8,7 @@
 //   llm-jev  the same backend with the Jev judge layered on top
 // — then scores every golden set against every mode at every budget and
 // detail tier with the same NODE-line file-rank methodology as
-// run-quality.mjs. Graph shape comes from `astria stats --json`; build
+// run-quality.mjs. Graph shape comes from `astria status --stats --json`; build
 // output tails are recorded so gate/verify summaries survive into the
 // results JSON.
 //
@@ -208,7 +208,7 @@ function buildMode(mode, dir, opts) {
 }
 
 function graphStats(dir, opts) {
-  const r = run(process.execPath, [opts.astria, 'stats', '--json', '--graph', dir], { cwd: dir });
+  const r = run(process.execPath, [opts.astria, 'status', '--stats', '--json', '--graph', dir], { cwd: dir });
   if (r.status !== 0 || !r.stdout) return { error: (r.stderr || 'empty stats output').slice(0, 200) };
   try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout.slice(0, 300) }; }
 }

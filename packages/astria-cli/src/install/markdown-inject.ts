@@ -145,21 +145,19 @@ export function removeSection(filePath: string): boolean {
 
 export const PROJECT_MD_SECTION = `## astria
 
-This project has an astria knowledge graph at .astria/.
-Access it through whichever path your agent has:
-- MCP (when an astria MCP server is connected): repo_map, query_graph, explain,
-  get_neighbors, shortest_path, affected, god_nodes, list_communities,
-  graph_stats, health.
-- CLI (works everywhere): astria map, query, explain, path, affected.
+Check astria status when graph availability is unknown. If missing, use
+astria run . to index or inspect source directly. Review a Git diff with
+astria risk without building a persistent graph.
 
-Always-on behaviors:
-1. Prefer the graph over repeated text searches for architecture questions, feature
-   location, cross-file logic flow, and change impact; orient with repo_map (or map,
-   or .astria/graph_report.md), and run affected <node> before changing a shared symbol.
-2. Before running grep/ripgrep to locate code, try astria query first --
-   it answers with file:line provenance in one call against the already-built graph.
-3. After modifying code, run astria update . (AST-only, no API cost) so the
-   graph stays fresh; queries then report accurate staleness metadata.
+For architecture and change impact, prefer these MCP tools when connected:
+repo_map, query_graph, explain, shortest_path, affected.
+CLI equivalents are astria map, query, explain, path, affected.
+For deeper inspection use get_neighbors, graph_stats, god_nodes,
+list_communities or health as needed.
+Use affected before changing shared symbols and verify evidence in source.
+After editing, check freshness before requesting astria update . and let
+active refreshes finish. Updates reuse the saved indexing policy, which
+may include paid enrichment.
 
 Where slash-skills are supported (Claude Code, ZCode), /astria loads the full usage skill.`;
 

@@ -80,8 +80,8 @@ export function buildSessionContext(root: string, input: AgentHookInput, now = D
   const freshness = graphFreshness(root);
   const header = `[astria] ${stats.nodeCount} nodes / ${stats.edgeCount} edges; source ${freshness.status}; ${ageLabel(freshness.graphBuiltAt)}.`;
   const guidance = [
-    'Prefer astria_query for architecture, flow and behavior questions, and astria_affected before changing a shared symbol.',
-    'Fall back to grep only when the graph has no confident match.',
+    'Use query_graph for architecture and affected before changing a shared symbol.',
+    'Verify important claims against source. Use astria risk for a Git diff.',
   ].join(' ');
   const map = repoMap(root, SESSION_MAP_BUDGET).text.trim();
   return `${header}\n${guidance}\n\n${map}`;

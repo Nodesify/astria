@@ -7,6 +7,13 @@ keywords: [cli, commands, flags, reference]
 
 # CLI reference
 
+Start with `astria risk --staged` to review changes without a persistent graph.
+Use `astria --help-all` for advanced commands and `astria export --help` for
+wiki, tree and callflow exports. Refresh requests share a per-repository
+queue. Check `astria status` for running or queued updates. Rerun
+`astria hook install` to replace previously installed Git workers.
+
+
 ```mermaid
 flowchart LR
   subgraph Build
@@ -124,12 +131,12 @@ astria query <question> [--seed <symbol>]... [--dfs] [--depth 2] [--budget 2000]
 astria path <A> <B> [--directed] [--detail high] [--json] [--graph .]   # Shortest path between two concepts
 astria affected <node> [--depth 2] [--relation R] [--json] [--graph .]  # Blast radius - what breaks if you change this node
 astria map [--budget 2000] [--detail high] [--json] [--graph .]  # PageRank-ranked repo map with top symbols
-astria stats [--graph .] [--json]               # Node/edge/community counts
+astria status --stats [--graph .] [--json]               # Node/edge/community counts
 astria god-nodes [--graph .] [--json]           # Highest-degree hub nodes (MCP god_nodes parity)
 astria communities [--graph .] [--json]         # Communities with labels, size, cohesion (MCP list_communities parity)
-astria neighbors <node> [--relation R] [--json] [--graph .]  # A node's neighbors, optionally one relation (MCP get_neighbors parity)
+astria explain <node> [--relation R] [--json] [--graph .]  # Filter before ranking
 astria status [--graph .] [--json]              # Graph freshness, staleness, and build provenance
-astria callflow <node> [--depth 2] [--direction out|in|both] [--out flow.md] [--graph .]  # Mermaid call graph
+astria export callflow <node> [--depth 2] [--direction out|in|both] [--out flow.md] [--graph .]  # Mermaid call graph
 astria history [--limit 20] [--graph .]        # Show recent query history
 ```
 
@@ -143,13 +150,13 @@ astria history [--limit 20] [--graph .]        # Show recent query history
 - `--detail high` — fidelity tier: only `EXTRACTED`/`DECLARED` facts (a provenance-class filter, not a numeric threshold), dropping inferred, semantic and learned edges, regardless of usage-adjusted confidence scores
 - `--cursor N` — continuation cursor for truncated traversals; use the returned value, which advances through node and edge records
 - `--no-embed` — skip auto-merged embedding seeds even when the graph carries vectors (same switch as `ASTRIA_EMBED=off`; see [Environment variables](./env-vars))
-- `--json` — machine-readable output instead of prose: `query` reports counts, the continuation cursor, build provenance, and the answer text; `explain`/`neighbors` return the strongest 20 neighbors, each with its edge direction in `outgoing` (the native layer caps the list — `explain --json` also reports `neighborCount`, the true total); `affected` returns every hit with depth, relation, and edge provenance; `stats` returns counts and type breakdown
+- `--json` — machine-readable output instead of prose: `query` reports counts, the continuation cursor, build provenance, and the answer text; `explain` returns the strongest 20 neighbors, each with its edge direction in `outgoing` (the native layer caps the list — `explain --json` also reports `neighborCount`, the true total); `affected` returns every hit with depth, relation, and edge provenance; `status --stats` returns counts and type breakdown
 
 `path` reports conservative confidence: among equal-length shortest routes it returns the one whose weakest hop is weakest, marks that hop with `*`, and ends with a summary naming it (plus the equal-route count when there was a tie). Each hop prints its evidence — `[EXTRACTED]`/`[DECLARED]` stay bare; other classes show their numeric score, e.g. `[INFERRED 0.75]`. Weaker parallel edges between the same pair are preserved as `also seen` lines instead of being dropped.
 
 `affected` reports the evidence tier of every hop. `RESOLVED` (the default case) marks a call expression extracted from source whose name bound to exactly one definition — trustworthy for impact analysis. `EXTRACTED` marks directly-verified facts (contains/imports). Hops reached through `INFERRED` edges — no source locus, or a name too common to bind — are marked with a legend line, so a blast radius never presents guesswork as verified. A seed expands to every member nested under it — a file's classes and the methods inside them — so callers of a method are reported from the file's own blast radius. A file path is a valid seed (`astria affected crates/core/src/lib.rs`): it names that file's node, so the result starts from the file's own edges — the files that import it included — and then expands to the symbols the file declares.
 
-`god-nodes`, `communities`, and `neighbors` give the CLI the same answers the [MCP tools](./mcp-tools) expose, so scripts and non-MCP agents can reach them too.
+`god-nodes`, `communities`, and `explain --relation` give the CLI the same answers the [MCP tools](./mcp-tools) expose, so scripts and non-MCP agents can reach them too.
 
 TypeScript import resolution uses project metadata: exact and wildcard `tsconfig` path aliases with `baseUrl`, workspace package entries, and scoped subpaths can resolve to authored source files. Generated build output is not substituted for authored source. Changes to graph-input configuration refresh affected bindings on the next update. A project on NodeNext writes relative imports with a `.js` or `.jsx` extension; such a specifier binds to the TypeScript source it is compiled from (`.ts`, `.tsx`, `.d.ts`), not to a missing file. A barrel's `export … from './x'` and a side-effect `import './x'` are import edges like any other import.
 
@@ -175,8 +182,8 @@ Every query can also append a JSONL line (ts, kind, question, nodes, duration_ms
 
 ```bash
 astria export [--graph .] [--out graph.json] [--format json|html|graphml|cypher|svg|falkordb] [--mode standard|large]
-astria tree [--out tree.html] [--max-children 40]   # Collapsible filesystem tree of all symbols (HTML)
-astria wiki [--out .astria/wiki] [--max-nodes 25] [--format markdown|obsidian] [--graph .]  # Wikipedia-style markdown wiki, or an Obsidian vault
+astria export tree [--out tree.html] [--max-children 40]   # Collapsible filesystem tree of all symbols (HTML)
+astria export wiki [--out .astria/wiki] [--max-nodes 25] [--format markdown|obsidian] [--graph .]  # Wikipedia-style markdown wiki, or an Obsidian vault
 astria prs [20] [--conflicts] [--triage] [--queue] [--json] [--graph .]  # Revision-aware PR review queue (requires gh and local base/head Git objects)
 ```
 
@@ -198,10 +205,10 @@ See [Wiki and exports](../guides/wiki-and-exports) for details.
 ## Graph health
 
 ```bash
-astria diagnose [--graph .] [--json]
+astria doctor --integrity [--graph .] [--json]
 astria health [--graph .] [--json] [--min-score <n>]
 astria risk [--graph .] [--staged | --base <ref> [--head <ref>]] [--json]
-astria merge-gate [--max-age-hours 24] [--min-health 60] [--max-risk 70] [--staged] [--base <ref> --head <ref>] [--json]  # CI merge gate (see Team serving & CI)
+astria merge-gate [--max-age-hours 24] [--min-health <n>] [--max-risk <n>] [--staged] [--base <ref> --head <ref>] [--json]  # CI merge gate (see Team serving & CI)
 astria digest [--out .astria/digest.md] [--json]  # Engineering digest brief (see Team serving & CI)
 ```
 
@@ -287,7 +294,7 @@ astria merge-driver install|uninstall|run  # Gitattributes merge driver for the 
 
 **Git merge driver for the graph file.** Parallel branches both rebuild and both commit `.astria/graph.json`; `astria merge-driver install` wires a three-way union-merge driver into `.gitattributes` + git config (`merge.astria.*`) so those commits merge instead of conflicting: additions from both sides survive, a side's deletion is respected, community renumbering resolves to whichever side changed (the next `update` re-clusters anyway). `astria/graph_report.md` gets git's built-in `union` driver. `uninstall` removes the wiring.
 
-**Merge gate.** `astria merge-gate` fails (exit 1) when the graph is missing, older than `--max-age-hours`, extracted by outdated rules, does not cover the current HEAD, scores below `--min-health`, or the source-based change review has incomplete coverage or exceeds `--max-risk`. The complete review is included in text and JSON output. Use `--base origin/main --head HEAD` for committed PR changes; the default reviews working-tree changes and `--staged` reviews the index. Head coverage is a separate published-graph check: commit identity plus hashes of manifest files. The source review builds its own before/after graphs in memory, so removed symbols remain available even when the published graph represents only HEAD. An unknown review score never passes the gate.
+**Merge gate.** `astria merge-gate` fails (exit 1) when the graph is missing, older than `--max-age-hours`, extracted by outdated rules, does not cover the current HEAD, or the source-based review has incomplete coverage. Scores are advisory unless you set `--min-health` or `--max-risk`. The complete review is included in text and JSON output. Use `--base origin/main --head HEAD` for committed PR changes; the default reviews working-tree changes and `--staged` reviews the index. Head coverage is a separate published-graph check: commit identity plus hashes of manifest files. The source review builds its own before/after graphs in memory, so removed symbols remain available even when the published graph represents only HEAD. An unknown review score never passes the gate.
 
 **Engineering digest.** `astria digest` renders a deterministic markdown brief — graph overview, health score, hub concentration, largest communities, LLM spend from `cost.json` — for stdout or `--out <file>`. Schedule it in cron/CI for a weekly cadence.
 
