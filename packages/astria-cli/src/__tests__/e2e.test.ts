@@ -61,7 +61,7 @@ if (!existsSync(cliEntry) || !existsSync(nativeBin)) {
   assert(rerun.status === 0, `update should exit 0 on unchanged files`);
 
   // 3. stats reports the extracted graph
-  const stats = runCli(['stats', '--graph', '.'], project);
+  const stats = runCli(['status', '--stats', '--graph', '.'], project);
   assert(stats.status === 0, `stats should exit 0, got ${stats.status}: ${String(stats.stderr).slice(0, 200)}`);
   const nodeCount = Number((stats.stdout.match(/Nodes: (\d+)/) || [])[1]);
   assert(nodeCount > 0, `stats should report nodes, got "${stats.stdout.split('\n')[0]}"`);
@@ -102,7 +102,7 @@ if (!existsSync(cliEntry) || !existsSync(nativeBin)) {
     'communities --json should list communities');
 
   const neighborNode = godList[0].id;
-  const nbrs = runCli(['neighbors', neighborNode, '--graph', '.', '--json'], project);
+  const nbrs = runCli(['explain', neighborNode, '--graph', '.', '--json'], project);
   assert(nbrs.status === 0, `neighbors should exit 0, got ${nbrs.status}`);
   const neighborObj = JSON.parse(nbrs.stdout);
   assert(neighborObj.id === neighborNode, 'neighbors should answer for the requested node');
@@ -144,7 +144,7 @@ if (!existsSync(cliEntry) || !existsSync(nativeBin)) {
   assert(!existsSync(badPath), 'rejected export must not write an output file');
 
   // 6b. wiki writes an agent-crawlable markdown wiki with a valid index
-  const wiki = runCli(['wiki', '--graph', '.'], project);
+  const wiki = runCli(['export', 'wiki', '--graph', '.'], project);
   assert(wiki.status === 0, `wiki should exit 0, got ${wiki.status}: ${String(wiki.stderr).slice(0, 200)}`);
   const wikiIndex = join(project, '.astria', 'wiki', 'index.md');
   assert(existsSync(wikiIndex), 'wiki should create .astria/wiki/index.md');
@@ -159,7 +159,7 @@ if (!existsSync(cliEntry) || !existsSync(nativeBin)) {
   }
 
   // 7. a missing graph fails with a non-zero exit, not a silent success
-  const missing = runCli(['stats', '--graph', join(tmp, 'nowhere')], tmp);
+  const missing = runCli(['status', '--stats', '--graph', join(tmp, 'nowhere')], tmp);
   assert(missing.status !== 0, 'stats on a nonexistent graph should exit non-zero');
   assert(String(missing.stderr).length > 0 || String(missing.stdout).length > 0,
     'stats on a nonexistent graph should print an error');

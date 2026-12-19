@@ -17,7 +17,13 @@ Requires no Rust toolchain on supported platforms — ships prebuilt native bina
 
 ## Complete your first change investigation
 
-Run the one-command activation. It detects installed coding agents, registers
+For an existing Git repository, try `astria risk --staged` on a staged
+change. It reads Git snapshots directly. Check the affected declarations,
+callers and tests, then verify any coverage gaps in source.
+
+For local exploration alone use `astria run .`. To install agent integrations
+and Git hooks too, run `astria setup` (use `--no-git-hooks` to skip Git hooks).
+It detects installed coding agents, registers
 the ones it finds, builds the graph when it is missing or stale, and runs a
 budgeted repo-map query as a smoke test:
 
@@ -131,7 +137,7 @@ astria hook install|uninstall|status
 Three more loops worth knowing about (full flags in the [CLI reference](./reference/cli)):
 
 ```bash
-astria diagnose                        # read-only graph integrity report (--json for tooling)
+astria doctor --integrity                        # read-only graph integrity report (--json for tooling)
 astria health                          # code-health heuristics and staleness score
 astria risk                            # impact of the current git diff
 astria save-result "Q" --answer "A"    # curate a settled Q/A into graph memory

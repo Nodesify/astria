@@ -33,7 +33,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | Orient | `repo_map` | `astria map` | Locate relevant files and symbols; inspect graph freshness |
 | Ask | `query_graph` | `astria query "question"` | Read the returned evidence and source locations |
-| Narrow | `explain`, `get_neighbors`, `shortest_path` | `astria explain`, `astria neighbors`, `astria path` | Distinguish direct relationships from multi-hop reachability |
+| Narrow | `explain`, `get_neighbors`, `shortest_path` | `astria explain`, `astria explain`, `astria path` | Distinguish direct relationships from multi-hop reachability |
 | Assess impact | `affected` | `astria affected` | Run before changing a shared symbol; reachability identifies possible consumers, not proof of breakage |
 | Refresh | Use the CLI outside the read tools | `astria update .` | Reconcile source/configuration changes and extraction-rule upgrades |
 | Verify | Query again and inspect cited source | Same CLI read commands | Ensure the graph and actual implementation agree |
@@ -70,6 +70,6 @@ astria affected '<candidate-id>' --json
 
 Run `astria update .`, then repeat the relevant query and impact check. Installed hooks help keep graphs current but do not replace checking freshness. After upgrading Astria, refresh the graph and reinstall hooks to receive current extraction rules and scripts.
 
-For failed semantic work, `astria diagnose --graph .` reports processed/total chunks and incomplete reasons for the last attempt. Partial semantic work is not published or cached as a complete result. A later derived-stage failure can occur after a successful core graph commit; inspect publication/freshness metadata and retry rather than treating every artifact as equally current.
+For failed semantic work, `astria doctor --integrity --graph .` reports processed/total chunks and incomplete reasons for the last attempt. Partial semantic work is not published or cached as a complete result. A later derived-stage failure can occur after a successful core graph commit; inspect publication/freshness metadata and retry rather than treating every artifact as equally current.
 
 Read [architecture](../explanation/architecture#from-source-files-to-an-answer), [MCP tools](../reference/mcp-tools), and [troubleshooting](../reference/troubleshooting) for the detailed contracts.

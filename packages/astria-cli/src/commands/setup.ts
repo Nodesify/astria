@@ -80,6 +80,12 @@ export function runSetup(pathArg: string, opts: SetupOptions): SetupResult {
   if (opts.all && scope === 'user') throw new Error('Choose one platform for --scope user; --all is project-only.');
   const { platforms, detected, fallback } = choosePlatforms(opts);
 
+  if (!opts.json) {
+    console.log(`Installing ${scope} integrations for ${platforms.join(', ')}.`);
+    if (opts.gitHooks !== false && scope === 'project' && existsSync(join(root, '.git'))) {
+      console.log('Installing Git refresh hooks. Use --no-git-hooks to skip them.');
+    }
+  }
   const installs: InstallOutcome[] = [];
   const errors: Array<{ platform: string; message: string }> = [];
   const warnings: string[] = [];
@@ -164,7 +170,7 @@ export function runSetup(pathArg: string, opts: SetupOptions): SetupResult {
 export function registerSetupCommand(program: Command) {
   program
     .command('setup')
-    .description('Detect installed agents, install their integrations, build the graph and run a first query')
+    .description('Install agent integrations and Git hooks, then build the graph')
     .argument('[path]', 'Project root', '.')
     .option('--platform <name...>', 'Install only these platforms (repeatable)')
     .option('--all', 'Install every supported platform')

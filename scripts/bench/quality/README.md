@@ -69,7 +69,7 @@ Requires `TYPESAFE_API_KEY` (model override via `TYPESAFE_MODEL`, default `jev-l
 
 ## Judge-layer A/B
 
-`judge-ab.mjs` measures what `--judge jev` changes: it builds (or reuses) one graph per mode over the same corpus — `plain` (structural), `llm` (semantic extraction), `llm-jev` (the judge layered on the backend) — then scores every golden set against every mode at each budget and detail tier with the run-quality file-rank methodology. Graph shape comes from `astria stats --json`; build-output tails and engine/judge configuration land in the results JSON.
+`judge-ab.mjs` measures what `--judge jev` changes: it builds (or reuses) one graph per mode over the same corpus — `plain` (structural), `llm` (semantic extraction), `llm-jev` (the judge layered on the backend) — then scores every golden set against every mode at each budget and detail tier with the run-quality file-rank methodology. Graph shape comes from `astria status --stats --json`; build-output tails and engine/judge configuration land in the results JSON.
 
 ```sh
 # fresh three-mode build over a corpus (llm/llm-jev bill the engine backend)

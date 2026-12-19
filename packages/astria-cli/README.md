@@ -34,7 +34,7 @@ astria watch <path> [--debounce 3000]        # Watch for file changes, auto-rebu
 astria explain <node> [--graph .]            # Explain a node and its connections
 astria query <question> [--seed <symbol>]... [--dfs] [--depth 2] [--budget 2000] [--graph .]  # BFS/DFS traversal from explicit symbols
 astria path <A> <B> [--graph .]              # Shortest path between two concepts
-astria stats [--graph .]                     # Node/edge/community counts + extraction completeness
+astria status --stats [--graph .]                     # Node/edge/community counts + extraction completeness
 astria save-result <question> [--answer <text>|--answer-file <path>] [--outcome useful|dead_end|corrected] [--correction <text>] [--nodes <ids>]  # Curate a memory
 astria reflect [--graph .]                   # Aggregate memories into actionable LESSONS.md
 astria export [--graph .] [--out graph.json] [--format json|html|graphml] [--mode standard|large] # Export graph; HTML defaults to standard
@@ -64,7 +64,7 @@ TypeScript member calls resolve through declared types — constructor parameter
 
 `query --budget N` caps the full query text using `o200k_base`, including metadata. CLI and MCP share that text budget; MCP transport JSON is excluded. Budgets must fit metadata and the next complete record or the query returns an error. Use the returned `--cursor N` for the next page of node and edge records.
 
-Extraction completeness is tracked per file — complete, partial (with the first parser-error lines), unsupported, skipped, or suspicious-empty — and surfaced by `astria stats`, `astria diagnose`, and the MCP `graph_stats` tool, so a missing relationship is distinguishable from an incompletely-understood file. Community detection weights edges by their stored evidence (EXTRACTED > RESOLVED > INFERRED > SEMANTIC) so weak links cannot outvote strong structure, and query-usage `learned` edges never shape module boundaries.
+Extraction completeness is tracked per file — complete, partial (with the first parser-error lines), unsupported, skipped, or suspicious-empty — and surfaced by `astria status --stats`, `astria doctor --integrity`, and the MCP `graph_stats` tool, so a missing relationship is distinguishable from an incompletely-understood file. Community detection weights edges by their stored evidence (EXTRACTED > RESOLVED > INFERRED > SEMANTIC) so weak links cannot outvote strong structure, and query-usage `learned` edges never shape module boundaries.
 
 After upgrading, run `astria update .` to refresh extraction and restore definitions removed by older deduplication. Discard old pagination cursors after an upgrade or graph rebuild.
 

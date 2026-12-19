@@ -21,12 +21,12 @@ flowchart LR
 
 ## Markdown wiki
 
-`astria wiki` writes a Wikipedia-style markdown wiki into `.astria/wiki/`: an `index.md` entry point, one article per community (key concepts ranked by connections, cross-community links, source files, `EXTRACTED`/`RESOLVED`/`INFERRED`/`AMBIGUOUS` audit trail), and one article per god node (signature, connections grouped by relation). Articles cross-link with relative markdown links, so any agent — or GitHub, or Obsidian — can navigate the graph by reading files instead of running queries. Articles and the links between them follow node and community ids, so symbols that share a label each keep their own article:
+`astria export wiki` writes a Wikipedia-style markdown wiki into `.astria/wiki/`: an `index.md` entry point, one article per community (key concepts ranked by connections, cross-community links, source files, `EXTRACTED`/`RESOLVED`/`INFERRED`/`AMBIGUOUS` audit trail), and one article per god node (signature, connections grouped by relation). Articles cross-link with relative markdown links, so any agent — or GitHub, or Obsidian — can navigate the graph by reading files instead of running queries. Articles and the links between them follow node and community ids, so symbols that share a label each keep their own article:
 
 ```bash
 astria run . --wiki          # build graph + wiki in one step
-astria wiki --graph .        # (re)generate the wiki any time
-astria wiki --out docs/wiki  # export into docs/ for GitHub
+astria export wiki --graph .        # (re)generate the wiki any time
+astria export wiki --out docs/wiki  # export into docs/ for GitHub
 ```
 
 `update` regenerates an existing wiki automatically, so it never drifts stale.
@@ -36,7 +36,7 @@ astria wiki --out docs/wiki  # export into docs/ for GitHub
 `--format obsidian` writes an Obsidian vault instead: one note per node with `astria/*` + community tags and `[[wikilinks]]` to neighbors, `_COMMUNITY_*.md` overview notes, and a `astria.canvas` (communities as colored groups, nodes as cards). Open the output directory as a vault in Obsidian:
 
 ```bash
-astria wiki --format obsidian --out my-vault
+astria export wiki --format obsidian --out my-vault
 ```
 
 On this repository a v0.8-era run produced 2,040 notes and 5,000 canvas edges (indicative; the count scales with corpus size).
@@ -101,7 +101,7 @@ beyond 2,000 nodes / 6,000 edges degrade gracefully with a `(capped)` note.
 ## Symbol tree
 
 ```bash
-astria tree --graph . --out tree.html
+astria export tree --graph . --out tree.html
 ```
 
 A self-contained collapsible HTML tree of every graph symbol, grouped by source-file path: directories show descendant counts and expand to their symbols (`--max-children` caps how many each directory lists, default 40), and hovering a symbol opens an inspector with its file type and top edges — each labeled with its relation (`calls`, `imports`, …). Like the bubble viewer it is one file with no external dependencies, so it opens anywhere and shares the same safety property: labels are rendered strictly as text.

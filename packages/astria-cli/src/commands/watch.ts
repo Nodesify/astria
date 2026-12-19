@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { spawn, type ChildProcess } from 'child_process';
+import { refresh } from './refresh';
 
 // The watcher does not second-guess discovery: the pipeline's detect pass
 // already classifies every supported input (code, docs, manifests, media,
@@ -46,7 +46,7 @@ export async function watchCommand(
     process.exitCode = 1;
     return;
   }
-  const timeoutMs = timeoutSec > 0 ? timeoutSec * 1000 : 0;
+
   const resolved = path.resolve(watchPath);
 
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
@@ -55,14 +55,7 @@ export async function watchCommand(
     return;
   }
 
-  let pendingEvents = new Set<string>();
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  // One rebuild at a time, at most one queued behind it: the rebuild runs
-  // as a child process (the pipeline is synchronous native code — running
-  // it inline would freeze the watcher for the whole build).
-  let rebuildInFlight = false;
-  let rebuildQueued = false;
-  let activeChild: ChildProcess | null = null;
   let stopped = false;
   let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
   const clearTimers = () => {
@@ -74,58 +67,9 @@ export async function watchCommand(
   const runRebuild = () => {
     clearTimers();
     if (stopped) return;
-    if (rebuildInFlight) {
-      rebuildQueued = true;
-      return;
-    }
-    rebuildInFlight = true;
-    console.log(`\n[astria] ${pendingEvents.size} change event(s), rebuilding...`);
-    pendingEvents.clear();
-    let finished = false;
-    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-    let graceTimer: ReturnType<typeof setTimeout> | null = null;
-    let timedOut = false;
-    const clearRebuildTimers = () => {
-      if (timeoutTimer) clearTimeout(timeoutTimer);
-      if (graceTimer) clearTimeout(graceTimer);
-      timeoutTimer = graceTimer = null;
-    };
-    const complete = (code: number | null, error?: Error) => {
-      if (finished) return;
-      finished = true;
-      clearRebuildTimers();
-      activeChild = null;
-      rebuildInFlight = false;
-      if (error) console.error('[astria] Rebuild could not start:', error.message);
-      else if (timedOut)
-        console.error(
-          `[astria] Rebuild exceeded ${timeoutSec}s and was terminated; the graph may be stale until the next change. ` +
-            'Raise --timeout or set ASTRIA_REBUILD_TIMEOUT if large rebuilds are expected here.'
-        );
-      else if (code !== 0 && !stopped) console.error(`[astria] Rebuild exited with code ${code}`);
-      if (!stopped && rebuildQueued) {
-        rebuildQueued = false;
-        runRebuild();
-      }
-    };
-    try {
-      const child = spawn(process.execPath, [process.argv[1], 'update', resolved], { stdio: 'inherit' });
-      activeChild = child;
-      child.once('error', err => complete(null, err));
-      child.once('exit', code => complete(code));
-      if (timeoutMs > 0) {
-        timeoutTimer = setTimeout(() => {
-          timedOut = true;
-          console.error(`[astria] Rebuild still running after ${timeoutSec}s, terminating it...`);
-          // This child belongs to this watcher; never terminate process categories.
-          child.kill('SIGTERM');
-          // Escalate if the process ignores SIGTERM.
-          graceTimer = setTimeout(() => child.kill('SIGKILL'), 5000);
-        }, timeoutMs);
-      }
-    } catch (err) {
-      complete(null, err instanceof Error ? err : new Error(String(err)));
-    }
+    void refresh(resolved, { ifStale: 30 }, timeoutSec).then(code => {
+      if (code) console.error('[astria] Rebuild failed. Watching for the next change.');
+    }).catch(error => console.error('[astria] Refresh failed:', error.message));
   };
 
   const scheduleRebuild = () => {
@@ -144,9 +88,7 @@ export async function watchCommand(
       if (filename) {
         const filePath = filename.replace(/\\/g, '/');
         if (filePath.split('/').some((p: string) => SKIP_DIRS.has(p))) return;
-        pendingEvents.add(filePath);
-      } else {
-        pendingEvents.add('(directory event)');
+
       }
       scheduleRebuild();
     });
@@ -168,12 +110,8 @@ export async function watchCommand(
     if (stopped) return;
     stopped = true;
     clearTimers();
-    rebuildQueued = false;
-    pendingEvents.clear();
     watcher.close();
     process.exitCode = exitCode;
-    // This child belongs to this watcher; never terminate process categories.
-    activeChild?.kill('SIGTERM');
     rl?.close();
     console.log('\n[astria] Stopped.');
   };
@@ -186,6 +124,5 @@ export async function watchCommand(
     rl!.on('SIGINT', () => stop());
   }
   // Install the watcher first so edits during startup are queued too.
-  pendingEvents.add('(startup reconciliation)');
   runRebuild();
 }

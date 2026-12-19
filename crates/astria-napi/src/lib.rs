@@ -1535,7 +1535,11 @@ pub fn find_path(
 }
 
 #[napi]
-pub fn explain_node(root: String, node_id: String) -> napi::Result<Option<ExplainResultJs>> {
+pub fn explain_node(
+    root: String,
+    node_id: String,
+    relation: Option<String>,
+) -> napi::Result<Option<ExplainResultJs>> {
     let root_pb = PathBuf::from(&root);
     let root_pb = root_pb
         .canonicalize()
@@ -1549,7 +1553,7 @@ pub fn explain_node(root: String, node_id: String) -> napi::Result<Option<Explai
         .map(|d| astria_paths::normalize(&d.join("db.sqlite")))
         .unwrap_or_else(|| root.clone());
     let started = std::time::Instant::now();
-    let result = query::explain_with_neighbors(&db, &db_path_str, &node_id)
+    let result = query::explain_filtered(&db, &db_path_str, &node_id, relation.as_deref())
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     if let Some(r) = &result {
         pipeline::record_query_feedback(

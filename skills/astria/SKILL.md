@@ -12,7 +12,7 @@ metadata:
 
 astria turns a folder of source code into a queryable graph stored in `.astria/` - deterministic AST extraction via tree-sitter, PageRank hub ranking, community detection, and a plain-language report. Document bodies (markdown, transcripts) are chunked and searchable alongside code. Questions that cost grep-and-read sessions ("where does auth live?", "what breaks if I change this?") become one graph query that answers within the token budget you set (default 2,000, `--budget`).
 
-Scope: this skill teaches the core graph-first surface (`run`, `update`, `query`, `map`, `explain`, `path`, `affected`, `stats`, `status`, `wiki`) and intentionally not every current flag and export. For the full surface, install the packaged skill (`astria install`) or see the [CLI reference](https://nodesify.github.io/astria/docs/reference/cli).
+Scope: this skill teaches the core graph-first surface (`run`, `update`, `query`, `map`, `explain`, `path`, `affected`, `risk`, `status`, `setup`) and intentionally not every current flag and export. For the full surface, install the packaged skill (`astria install`) or see the [CLI reference](https://nodesify.github.io/astria/docs/reference/cli).
 
 ## Step 0 - Check the environment (do this first)
 
@@ -40,6 +40,7 @@ If `.astria/` exists in the project, prefer the graph over grep/glob for archite
 
 | User asks | Command |
 |-----------|---------|
+| What might my staged diff affect? | `astria risk --staged` (no graph setup required) |
 | Where is X implemented? | `astria query "X"` |
 | How does X connect to Y? | `astria path "X" "Y"` |
 | What breaks if X changes? | `astria affected "X"` |
@@ -60,9 +61,9 @@ astria run .       # full build, creates .astria/ (db.sqlite, graph.json, graph_
 astria update .    # incremental refresh after code changes
 ```
 
-If the project has no `.astria/` yet, run `astria run .` first (ask the user if the repo is large). Supported file types come from the extractor language registry; `astria stats` reports what was detected for this project, and the published language-support reference lists names, extensions and AST coverage.
+If the project has no `.astria/` yet, run `astria run .` first (ask the user if the repo is large). Supported file types come from the extractor language registry; `astria status --stats` reports what was detected for this project, and the published language-support reference lists names, extensions and AST coverage.
 
-After editing code in a session with an active graph, run `astria update .` so later answers reflect the change. `astria hook install` automates this as post-commit/post-merge git hooks; semantic enrichment backends accept `--judge jev` for a calibrated second opinion on the generated graph.
+After editing, check `astria status`. If stale and idle, run `astria update .` using the saved policy. `astria hook install` automates this as post-commit/post-merge git hooks; semantic enrichment backends accept `--judge jev` for a calibrated second opinion on the generated graph.
 
 ## Command quick reference
 
@@ -71,13 +72,13 @@ After editing code in a session with an active graph, run `astria update .` so l
 - `astria explain <node>` - node details with all connections and `file:line` anchors
 - `astria path <A> <B>` - shortest path; add `--directed` for call direction
 - `astria affected <node>` - blast radius (reverse reachability over calls/imports/uses)
-- `astria stats` / `astria status` - graph health and staleness
-- `astria wiki --graph .` - markdown wiki any agent can read without the CLI
+- `astria status --stats` / `astria status` - graph health and staleness
+- `astria export wiki --graph .` - markdown wiki any agent can read without the CLI
 
 ## Troubleshooting
 
 - **Empty graph (0 nodes)** - run `astria run .`; check the directory has supported file types
-- **Query finds nothing** - use broader/partial terms ("auth" not "authenticateUserWithOAuth"); verify with `astria stats`
+- **Query finds nothing** - use broader/partial terms ("auth" not "authenticateUserWithOAuth"); verify with `astria status --stats`
 - **Answers look stale** - run `astria update .`, or `astria run .` for a full rebuild
 
 ## Links

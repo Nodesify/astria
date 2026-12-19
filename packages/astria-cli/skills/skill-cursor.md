@@ -9,7 +9,7 @@ When the user types `/astria`, run the astria knowledge graph pipeline.
 
 ## Step 1 - Build or update the graph
 
-Run `astria update . --if-stale 10`. It builds the graph when missing, refreshes it when the last build is more than 10 minutes old, and exits immediately when fresh — then continue to Step 2.
+For Git change review, run `astria risk` directly without building a graph. For navigation, check `astria status`. If the graph is missing or stale and no refresh is active, use `astria update .` with the saved indexing policy — then continue to Step 2.
 
 ## Step 2 - Read the report
 
