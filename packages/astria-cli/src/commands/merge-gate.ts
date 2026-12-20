@@ -70,10 +70,12 @@ function gitWorkTreeStatus(projectRoot: string): { inside: boolean; error: strin
 export async function mergeGateCommand(opts: MergeGateOptions) {
   try {
     const maxAgeHours = opts.maxAgeHours !== undefined ? Number(opts.maxAgeHours) : 24;
-    const minHealth = opts.minHealth !== undefined ? Number(opts.minHealth) : 60;
-    const maxRisk = opts.maxRisk !== undefined ? Number(opts.maxRisk) : 70;
+    const minHealth = opts.minHealth !== undefined ? Number(opts.minHealth) : undefined;
+    const maxRisk = opts.maxRisk !== undefined ? Number(opts.maxRisk) : undefined;
     for (const [name, value] of [['--max-age-hours', maxAgeHours], ['--min-health', minHealth], ['--max-risk', maxRisk]] as const) {
-      if (!Number.isFinite(value)) throw new Error(`invalid ${name}: not a number`);
+      if (value !== undefined && (!Number.isFinite(value) || value < 0 || (name !== '--max-age-hours' && value > 100))) {
+        throw new Error(`invalid ${name}: expected ${name === '--max-age-hours' ? 'nonnegative hours' : 'a score from 0 to 100'}`);
+      }
     }
 
     const checks: Check[] = [];
@@ -176,8 +178,8 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
       const health = healthReport(opts.graph);
       checks.push({
         name: 'health-floor',
-        passed: health.score >= minHealth,
-        detail: `health score ${health.score}/100 (floor ${minHealth}), grade ${health.grade}`,
+        passed: minHealth === undefined || health.score >= minHealth,
+        detail: `health score ${health.score}/100 (${minHealth === undefined ? 'advisory' : 'floor ' + minHealth}), grade ${health.grade}`,
       });
 
       // 4. Blast radius of the pending diff. Outside a git repository is an
@@ -199,12 +201,12 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
       } else {
         try {
           review = changeReview(opts);
-          const riskPassed = review.coverageComplete && review.score !== null && review.score <= maxRisk;
+          const riskPassed = review.coverageComplete && review.score !== null && (maxRisk === undefined || review.score <= maxRisk);
           checks.push({
             name: 'diff-risk',
             passed: riskPassed,
             detail: review.coverageComplete
-              ? `change risk ${review.score}/100 (ceiling ${maxRisk}); ${review.impacted} surviving consumers, ${review.directConsumers} direct, ${review.testConsumers} tests; base ${review.baseCommit}, head ${review.headCommit ?? review.afterIdentity}`
+              ? `change risk ${review.score}/100 (${maxRisk === undefined ? 'advisory' : 'ceiling ' + maxRisk}); ${review.impacted} surviving consumers, ${review.directConsumers} direct, ${review.testConsumers} tests; base ${review.baseCommit}, head ${review.headCommit ?? review.afterIdentity}`
               : `coverage incomplete — risk is unknown: ${review.coverageIssues.slice(0, 5).join('; ')}`,
           });
         } catch (e: any) {
@@ -229,7 +231,7 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
       }
       if (review) console.log(`\n${review.text}`);
       if (!passed) {
-        console.log(`\n${DIM}Fix the failing checks or adjust the thresholds — this gate is what the hosted tier enforces on every merge.${RESET}`);
+        console.log(`\n${DIM}Fix the failing checks or adjust the thresholds.${RESET}`);
       }
     }
     if (!passed) process.exitCode = 1;

@@ -95,7 +95,7 @@ const oursCorpusTokens = oursOut.match(/Corpus:\s+.*~([\d,]+) tokens/);
 const oursAvgQuery = oursOut.match(/Avg query cost:\s+~([\d,]+) tokens/);
 const oursReduction = oursOut.match(/Reduction:\s+([\d.]+)x/);
 const oursGraph = oursOut.match(/Graph:\s+([\d,]+) nodes, ([\d,]+) edges/);
-const statsOut = sh('astria', ['stats', '--graph', '.'], { cwd: corpus });
+const statsOut = sh('astria', ['status', '--stats', '--graph', '.'], { cwd: corpus });
 const stat = (re) => (statsOut.match(re) ?? [])[1];
 const oursVersion = sh('astria', ['--version']).trim();
 

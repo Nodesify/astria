@@ -127,8 +127,7 @@ function testFreshInstall() {
   assert(!/execSync\(\s*[A-Za-z_]/.test(content), 'fresh install: no variable command reaches a shell');
   assert(content.includes('spawn(process.execPath'), 'fresh install: the entry runs with this Node');
   assert(content.includes('detached: true'), 'fresh install: update is detached from git');
-  assert(content.includes('update.lock'), 'fresh install: one update per repository');
-  assert(content.includes('ASTRIA_HOOK_TIMEOUT'), 'fresh install: update is bounded');
+  assert(content.includes('update.log'), 'fresh install: updates are logged');
 }
 
 // The hook used to try `node packages/astria-cli/dist/index.js` first, a
@@ -167,6 +166,17 @@ function testHookRunsOnlyTheCliThatInstalledIt() {
   assert(waitFor(() => !fs.existsSync(path.join(repo, '.astria', 'update.lock')), 5000), 'dispatch: lock released');
 }
 
+function installWithRefreshFixture(repo: string, worker: string) {
+  const fixture = path.join(repo, 'refresh-fixture');
+  fs.mkdirSync(fixture);
+  const scheduler = path.resolve(__dirname, '../../dist/commands/refresh.js');
+  fs.copyFileSync(scheduler, path.join(fixture, 'refresh.js'));
+  fs.copyFileSync(worker, path.join(fixture, 'update.js'));
+  const entry = path.join(fixture, 'cli.js');
+  fs.writeFileSync(entry, "require('./refresh').refresh(process.cwd(), { quiet: true }).then(code => { process.exitCode = code; });");
+  installGitHooks(repo, entry);
+}
+
 function testHookReturnsImmediatelyAndCoalesces() {
   const repo = tmpGitRepo();
   const cli = path.join(repo, 'slow-cli.js');
@@ -180,11 +190,11 @@ function testHookReturnsImmediatelyAndCoalesces() {
   );
   fs.mkdirSync(path.join(repo, '.astria'));
   commitNotes(repo, 'base\n');
-  installGitHooks(repo, cli);
+  installWithRefreshFixture(repo, cli);
 
   commitNotes(repo, 'one\n');
   const lock = path.join(repo, '.astria', 'update.lock');
-  assert(fs.existsSync(lock), 'async: lock is held while refresh runs');
+  assert(waitFor(() => fs.existsSync(log) && fs.existsSync(lock), 5000), 'async: lock is held while refresh runs');
   const notFinished = () => !fs.existsSync(log) || !fs.readFileSync(log, 'utf-8').includes('end');
   assert(notFinished(), 'async: first commit returned before the refresh finished');
 
@@ -194,7 +204,7 @@ function testHookReturnsImmediatelyAndCoalesces() {
 
   assert(waitFor(() => fs.existsSync(log) && fs.readFileSync(log, 'utf-8').includes('end') && !fs.existsSync(lock), 15000), 'async: background refresh finishes and releases lock');
   const starts = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').split('start').length - 1 : 0;
-  assert(starts === 1, `async: overlapping commits coalesce into one refresh (${starts})`);
+  assert(starts === 2, `async: overlapping commits schedule one follow-up refresh (${starts})`);
 }
 
 function testHookTimeoutReleasesLock() {
@@ -210,7 +220,7 @@ function testHookTimeoutReleasesLock() {
   );
   fs.mkdirSync(path.join(repo, '.astria'));
   commitNotes(repo, 'base\n');
-  installGitHooks(repo, cli);
+  installWithRefreshFixture(repo, cli);
 
   const lock = path.join(repo, '.astria', 'update.lock');
   commitNotes(repo, 'one\n', { ASTRIA_HOOK_TIMEOUT: '1' });

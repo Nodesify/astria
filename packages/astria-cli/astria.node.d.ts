@@ -437,7 +437,7 @@ export function findPath(
   directed?: boolean | null,
   detail?: string | null,
 ): PathResultJs;
-export function explainNode(root: string, nodeId: string): ExplainResultJs | null;
+export function explainNode(root: string, nodeId: string, relation?: string | null): ExplainResultJs | null;
 export function affectedNode(
   root: string,
   node: string,

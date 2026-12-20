@@ -4,6 +4,16 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [2.0.0] — 2026-12-20
+
+- Breaking CLI changes: use `explain --relation`, `status --stats` and
+  `doctor --integrity`. Wiki, tree and callflow are now subcommands of
+  `export`. Use `--help-all` for advanced commands.
+- Git, editor and watch updates share a bounded refresh scheduler. Rerun
+  `astria hook install` to refresh installed Git hooks.
+- Merge gate scores are advisory unless thresholds are supplied. Coverage
+  and graph freshness checks still apply.
+
 ## [1.11.2] — 2026-12-19
 
 - `astria merge-gate`: `graph-covers-head` no longer reports code files as

@@ -150,11 +150,11 @@ Each watch rebuild runs as a child `astria update`; a bound keeps one hung rebui
 
 ## Git hooks
 
-`astria hook install` writes `post-commit`, `post-checkout` and `post-merge` hooks that run `astria update . --quiet` in a detached worker, so Git operations do not wait for the refresh. A lock directory `.astria/update.lock` allows one refresh per repository (overlapping triggers are skipped); output is appended to `.astria/update.log`.
+`astria hook install` writes `post-commit`, `post-checkout` and `post-merge` hooks that run `astria update . --quiet` in a detached worker, so Git operations do not wait for the refresh. A lock directory `.astria/update.lock` allows one refresh per repository (overlapping triggers queue a single follow-up freshness check); output is appended to `.astria/update.log`.
 
 | Variable | Purpose |
 |---|---|
-| `ASTRIA_HOOK_TIMEOUT` | Seconds a hook-triggered refresh may run before it is terminated and its lock released (default `900`) |
+| `ASTRIA_HOOK_TIMEOUT` | Seconds an editor, Git or manual update may run before it is terminated and its lock released (default `900`) |
 | `ASTRIA_HOOK_IF_STALE` | Minutes passed to `--if-stale` by hook refreshes (default `30`); set `0` to always refresh |
 
 ## Export targets

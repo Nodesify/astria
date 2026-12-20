@@ -315,18 +315,13 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
         "get_neighbors" => {
             let node = str_arg(args, "node").unwrap_or_default();
             let relation = str_arg(args, "relation");
-            astria_query::explain_with_neighbors(db, db_path, &node).map(|r| {
+            astria_query::explain_filtered(db, db_path, &node, relation.as_deref()).map(|r| {
                 let r = match r {
                     Some(r) => r,
                     None => return error_result(format!("node not found: {node}")),
                 };
                 let mut out = String::new();
                 for n in &r.neighbors {
-                    if let Some(rel) = &relation {
-                        if &n.relation != rel {
-                            continue;
-                        }
-                    }
                     // `->` the node points at the neighbor; `<-` the
                     // neighbor points at the node.
                     let arrow = if n.outgoing { "->" } else { "<-" };
@@ -343,6 +338,12 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 }
                 if out.is_empty() {
                     out.push_str("(no matching neighbors)");
+                } else if r.neighbor_count > r.neighbors.len() {
+                    out.push_str(&format!(
+                        "Showing {} of {} connections.",
+                        r.neighbors.len(),
+                        r.neighbor_count
+                    ));
                 }
                 text_result(out)
             })

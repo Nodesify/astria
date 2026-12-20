@@ -38,12 +38,12 @@ function assert(condition: boolean, message: string) {
 // advertising the removed `astria migrate`). When the command surface
 // changes, update this list; a mismatch fails the suite in both directions.
 const expectedCommands: Set<string> = new Set([
-  'add', 'affected', 'callflow', 'cluster-only', 'communities', 'diagnose',
+  'add', 'affected', 'cluster-only', 'communities',
   'diff', 'digest', 'doctor', 'explain', 'export', 'global', 'god-nodes', 'health',
   'history', 'hook', 'hook-guard', 'install', 'map', 'mcp', 'merge',
-  'merge-driver', 'merge-gate', 'neighbors', 'path', 'prs', 'query',
-  'reflect', 'risk', 'run', 'save-result', 'scip', 'setup', 'stats', 'status', 'tree',
-  'uninstall', 'update', 'usage', 'version', 'watch', 'wiki',
+  'merge-driver', 'merge-gate', 'path', 'prs', 'query',
+  'reflect', 'risk', 'run', 'save-result', 'scip', 'setup', 'status',
+  'uninstall', 'update', 'usage', 'version', 'watch',
 ]);
 const actualCommands = new Set(program.commands.map((c: Command) => c.name()));
 for (const cmd of expectedCommands) {
@@ -66,7 +66,7 @@ assert(
 // Test 3: query carries its full option surface (--directed/--detail/--cursor
 // were added in 0.5.0; a mirror of the program cannot see them)
 function optsOf(name: string): string[] {
-  const cmd = program.commands.find((c: Command) => c.name() === name);
+  const cmd = name.split(' ').reduce<Command | undefined>((parent, part) => parent?.commands.find(c => c.name() === part), program);
   assert(cmd !== undefined, `Command "${name}" should exist for option check`);
   return cmd ? cmd.options.map((o: any) => o.long) : [];
 }
@@ -129,10 +129,10 @@ for (const opt of ['--root', '--import', '--download', '--list', '--remove', '--
   assert(optsOf('scip').includes(opt), `scip should have ${opt}`);
 }
 for (const opt of ['--max-children', '--out', '--graph']) {
-  assert(optsOf('tree').includes(opt), `tree should have ${opt}`);
+  assert(optsOf('export tree').includes(opt), `tree should have ${opt}`);
 }
 for (const opt of ['--out', '--max-nodes', '--format', '--graph']) {
-  assert(optsOf('wiki').includes(opt), `wiki should have ${opt}`);
+  assert(optsOf('export wiki').includes(opt), `wiki should have ${opt}`);
 }
 assert(optsOf('prs').includes('--conflicts'), 'prs should have --conflicts');
 assert(optsOf('status').includes('--graph'), 'status should have --graph');
@@ -149,17 +149,17 @@ assert(optsOf('version').includes('--json'), 'version should have --json');
 
 // The query family carries --json so callers get machine-readable results
 // (counts, cursors, build provenance) instead of parsing prose.
-for (const cmd of ['query', 'map', 'explain', 'path', 'affected', 'stats', 'status', 'usage']) {
+for (const cmd of ['query', 'map', 'explain', 'path', 'affected', 'status', 'usage']) {
   assert(optsOf(cmd).includes('--json'), `${cmd} should have --json`);
 }
 // MCP-parity commands: god_nodes / list_communities / get_neighbors.
 for (const opt of ['--graph', '--json']) {
   assert(optsOf('god-nodes').includes(opt), `god-nodes should have ${opt}`);
   assert(optsOf('communities').includes(opt), `communities should have ${opt}`);
-  assert(optsOf('neighbors').includes(opt), `neighbors should have ${opt}`);
+  assert(optsOf('explain').includes(opt), `explain should have ${opt}`);
 }
 for (const opt of ['--relation', '--graph']) {
-  assert(optsOf('neighbors').includes(opt), `neighbors should have ${opt}`);
+  assert(optsOf('explain').includes(opt), `explain should have ${opt}`);
 }
 
 // Test 4: the compiled entrypoint parses --help (catches duplicate-flag

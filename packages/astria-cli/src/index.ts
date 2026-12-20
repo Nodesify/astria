@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { Command } from 'commander';
+import { Command, Help } from 'commander';
 import { DEFAULT_QUERY_BUDGET } from './defaults';
 import { runCommand } from './commands/run';
 import { healthCommand } from './commands/health';
@@ -8,7 +8,6 @@ import { riskCommand } from './commands/risk';
 import { statsCommand } from './commands/stats';
 import { godNodesCommand } from './commands/god-nodes';
 import { communitiesCommand } from './commands/communities';
-import { neighborsCommand } from './commands/neighbors';
 import { explainCommand } from './commands/explain';
 import { exportCommand } from './commands/export';
 import { callflowCommand } from './commands/callflow';
@@ -26,7 +25,7 @@ import { diagnoseCommand } from './commands/diagnose';
 import { saveResultCommand, reflectCommand } from './commands/feedback';
 import { globalAddCommand, globalRemoveCommand, globalListCommand, globalPathCommand } from './commands/global';
 import { hookGuard } from './commands/hook-guard';
-import { updateCommand } from './commands/update';
+import { refresh } from './commands/refresh';
 import { watchCommand } from './commands/watch';
 import { clusterCommand } from './commands/cluster';
 import { mergeCommand } from './commands/merge';
@@ -45,24 +44,36 @@ import { mergeGateCommand } from './commands/merge-gate';
 
 const program = new Command();
 
+const primary = ['risk', 'run', 'setup', 'map', 'query', 'explain', 'path', 'affected', 'status', 'update'];
+const help = new Help();
 program
   .name('astria')
-  .description('Turn any folder into a queryable knowledge graph')
+  .description('Find code, trace dependencies and review changes locally')
   .version(require('../package.json').version)
+  .enablePositionalOptions()
+  .option('--help-all', 'List advanced commands and integrations')
   .showHelpAfterError()
-  .configureHelp({ sortSubcommands: true })
+  .configureHelp({
+    visibleCommands(cmd) {
+      const commands = help.visibleCommands(cmd);
+      if (cmd !== program) return commands;
+      if (program.opts().helpAll) return commands.sort((a, b) => a.name().localeCompare(b.name()));
+      return primary.flatMap(name => commands.filter(c => c.name() === name));
+    },
+  })
   .addHelpText('after', `
-Examples:
-  astria setup                 detect agents, install integrations, build and smoke-test
-  astria query "how are PDFs processed"
-  astria affected runPipeline  blast radius before changing a symbol
-  astria usage --since 7d      what agent tools asked the graph
+Start with a change
+  astria risk --staged       Review callers and tests without building a persistent graph
 
-Run \`astria <command> --help\` for a command's options.`);
+Explore a repository
+  astria run .               Build a local index
+  astria query "where are sessions created"
+
+Use astria --help-all for advanced tools, or astria doctor for setup problems.`);
 
 program
   .command('run')
-  .description('Run the full pipeline on a directory')
+  .description('Index a directory without installing integrations')
   .argument('<path>', 'Directory to analyze')
   .option('--no-dedup', 'Skip near-duplicate node merging')
   .option('--backend <name>', 'Semantic LLM backend: claude, openai (any OpenAI-compatible), azure (Azure OpenAI), bedrock (AWS SigV4), kimi (Moonshot), or gemini')
@@ -95,10 +106,18 @@ program
   .option('--if-stale <minutes>', 'Skip when the graph was updated less than N minutes ago')
   .option('--refresh-policy', 'Explicitly replace the saved indexing policy with the supplied options')
   .option('--llm-budget <n>', 'Maximum LLM tokens for an explicitly selected paid indexing policy')
-  .action((path, opts, command) =>
-    updateCommand(path, { ...opts, dedup: command.getOptionValueSource('dedup') === 'cli' ? opts.dedup : undefined,
-      ifStale: opts.ifStale ? Number(opts.ifStale) : undefined }),
-  );
+  .action(async (path, opts, command) => {
+    try {
+      process.exitCode = await refresh(path, {
+        ...opts,
+        dedup: command.getOptionValueSource('dedup') === 'cli' ? opts.dedup : undefined,
+        ifStale: opts.ifStale ? Number(opts.ifStale) : undefined,
+      });
+    } catch (error: any) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  });
 
 program
   .command('watch')
@@ -115,11 +134,12 @@ program
   .argument('<node>', 'Node ID or label')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--json', 'Emit machine-readable JSON')
+  .option('--relation <type>', 'Filter connections before ranking')
   .action(explainCommand);
 
 program
   .command('query')
-  .description('BFS/DFS graph traversal for a question')
+  .description('Find implementations and source locations')
   .argument('<question>', 'Search terms')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--dfs', 'Use depth-first search instead of breadth-first')
@@ -155,20 +175,13 @@ program
 
 program
   .command('affected')
-  .description('Show the blast radius of a node — everything impacted by changing it')
+  .description('Find potential consumers of a symbol in the indexed graph')
   .argument('<node>', 'Node ID, label, or source file path')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--depth <n>', 'Maximum hops to traverse', '2')
   .option('--relation <type>', 'Only follow one relation (e.g. calls, imports, uses)')
   .option('--json', 'Emit machine-readable JSON')
   .action(affectedCommand);
-
-program
-  .command('stats')
-  .description('Show graph statistics')
-  .option('--graph <path>', 'Path to project root', '.')
-  .option('--json', 'Emit machine-readable JSON')
-  .action(statsCommand);
 
 program
   .command('god-nodes')
@@ -185,15 +198,6 @@ program
   .action(communitiesCommand);
 
 program
-  .command('neighbors')
-  .description('List a node\'s neighbors, optionally filtered by relation (CLI parity with the MCP get_neighbors tool)')
-  .argument('<node>', 'Node ID or label')
-  .option('--graph <path>', 'Path to project root', '.')
-  .option('--relation <type>', 'Only include edges with this relation')
-  .option('--json', 'Emit machine-readable JSON')
-  .action(neighborsCommand);
-
-program
   .command('health')
   .description('Code-health report: unreachable-symbol candidates, file cycles, hub concentration, staleness (heuristic score)')
   .option('--graph <path>', 'Path to project root', '.')
@@ -203,7 +207,7 @@ program
 
 program
   .command('risk')
-  .description('Blast radius of the current git diff: impacted symbols and communities, with a heuristic risk score for PRs')
+  .description('Review changed declarations, consumers, tests and coverage from Git snapshots')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--staged', 'Only staged changes (git diff --cached) instead of the whole working tree')
   .option('--base <ref>', 'Review changes from the merge base with this Git reference')
@@ -211,8 +215,9 @@ program
   .option('--json', 'Emit machine-readable JSON')
   .action(riskCommand);
 
-program
+const exportsCmd = program
   .command('export')
+  .enablePositionalOptions()
   .description('Export graph to JSON, HTML, GraphML, SVG, Cypher (Neo4j), or FalkorDB Cypher')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--out <file>', 'Output file', 'graph.json')
@@ -225,7 +230,7 @@ program
   .option('--graph-name <name>', 'FalkorDB graph name', 'astria')
   .action(exportCommand);
 
-program
+exportsCmd
   .command('callflow')
   .description('Mermaid call-flow diagram: what a node calls (or what calls it)')
   .argument('<node>', 'Node id, exact label, or bare name')
@@ -278,7 +283,7 @@ program
   .option('--projects <paths...>', 'Additional projects to serve: "name=path" or "path" (project name defaults to the directory name)')
   .action(mcpCommand);
 
-program
+exportsCmd
   .command('tree')
   .description('Export a collapsible filesystem tree of all graph symbols (self-contained HTML)')
   .option('--graph <path>', 'Path to project root', '.')
@@ -286,7 +291,7 @@ program
   .option('--max-children <n>', 'Max symbols shown per directory', '40')
   .action(treeCommand);
 
-program
+exportsCmd
   .command('wiki')
   .description('Export a Wikipedia-style markdown wiki (index.md + one article per community and god node)')
   .option('--graph <path>', 'Path to project root', '.')
@@ -332,10 +337,11 @@ program
 
 program
   .command('status')
-  .description('Check graph health, staleness, and build provenance (which astria and extraction rules built it)')
+  .description('Check freshness, active refreshes and build provenance')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--json', 'Emit machine-readable JSON')
-  .action(statusCommand);
+  .option('--stats', 'Read only graph counts, types and extraction statistics')
+  .action(opts => opts.stats ? statsCommand(opts) : statusCommand(opts));
 
 program
   .command('usage')
@@ -358,7 +364,8 @@ program.command('doctor')
   .option('--graph <path>', 'Project root', '.')
   .option('--scope <scope>', 'project or user', 'project')
   .option('--json', 'Machine-readable report; exit 1 on errors')
-  .action(doctorCommand);
+  .option('--integrity', 'Inspect graph integrity and extraction coverage only')
+  .action(opts => opts.integrity ? diagnoseCommand(opts) : doctorCommand(opts));
 registerHookCommand(program);
 
 const mergeDriverCmd = program
@@ -406,7 +413,7 @@ mergeDriverCmd
 
 program
   .command('digest')
-  .description('Engineering digest from the graph: overview, health, hubs, communities, LLM spend — cron/CI friendly (hosted tier: app.graphify.com)')
+  .description('Engineering digest from the graph: overview, health, hubs, communities, LLM spend — cron/CI friendly')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--out <file>', 'Write the markdown digest to a file instead of stdout')
   .option('--json', 'Emit machine-readable JSON')
@@ -414,24 +421,17 @@ program
 
 program
   .command('merge-gate')
-  .description('CI merge gate: fails when the graph is missing, stale, unhealthy, or the pending diff is too risky (hosted tier: app.graphify.com)')
+  .description('Check freshness and coverage in CI, with optional score thresholds')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--max-age-hours <h>', 'Fail when the graph is older than this', '24')
-  .option('--min-health <n>', 'Fail when the health score is below this', '60')
-  .option('--max-risk <n>', 'Fail when the diff risk score exceeds this', '70')
+  .option('--min-health <n>', 'Enforce a minimum health score (default advisory)')
+  .option('--max-risk <n>', 'Enforce a maximum risk score (default advisory)')
   .option('--staged', 'Assess the staged diff only (git diff --cached)')
   .option('--base <ref>', 'Score the committed diff base...head (CI/PR mode — a clean checkout has no working-tree diff; e.g. --base origin/main)')
   .option('--head <ref>', 'Head ref of the range (default HEAD; requires --base)')
   .option('--json', 'Emit machine-readable JSON')
   .action(mergeGateCommand);
 
-
-program
-  .command('diagnose')
-  .description('Read-only graph health report: dangling edges, self-loops, duplicates, stubs')
-  .option('--graph <path>', 'Path to project root', '.')
-  .option('--json', 'Machine-readable output')
-  .action(diagnoseCommand);
 
 program
   .command('save-result')
@@ -490,7 +490,10 @@ program
   });
 
 if (require.main === module) {
-  program.parse();
+  if (process.argv[2] === '--help-all') {
+    program.setOptionValue('helpAll', true);
+    program.outputHelp();
+  } else void program.parseAsync();
 }
 
 export { program };

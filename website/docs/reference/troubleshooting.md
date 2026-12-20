@@ -16,7 +16,7 @@ flowchart TB
   Q2 -->|no| Q3{"No confident match?"}
   Q3 -->|yes| R3["Rephrase to code vocabulary<br/>or build with --embed"]
   Q3 -->|no| Q4{"Graph looks corrupted?"}
-  Q4 -->|yes| R4["astria diagnose"]
+  Q4 -->|yes| R4["astria doctor --integrity"]
   Q4 -->|no| Q5{"Too much inferred content?"}
   Q5 -->|yes| R5["--detail high"]
   Q5 -->|no| R6["Check the section below"]
@@ -80,7 +80,7 @@ The one-time ~615 MB local model download (jina-embeddings-v2-base-code, ONNX fp
 Run `diagnose` first — it is a read-only health report over the existing graph: dangling edge endpoints, self-loops, duplicate edges, unclassified files, and zero-cohesion communities. `--json` for tooling.
 
 ```bash
-astria diagnose --graph .
+astria doctor --integrity --graph .
 ```
 
 For noise from fixtures, generated code, or vendored assets, exclude them with a `.astriaignore` file (gitignore syntax) in the project root and rebuild.

@@ -7,7 +7,7 @@ export async function exportCommand(opts: { graph: string; out: string; format: 
     const format = opts.format || 'json';
 
     if (!['json', 'html', 'graphml', 'cypher', 'svg', 'falkordb'].includes(format)) {
-      const hint = format === 'obsidian' ? ' (obsidian is a wiki format: astria wiki --format obsidian)' : '';
+      const hint = format === 'obsidian' ? ' (obsidian is a wiki format: astria export wiki --format obsidian)' : '';
       throw new Error(`Unknown export format "${format}". Valid formats: json, html, graphml, cypher, svg, falkordb${hint}`);
     }
 

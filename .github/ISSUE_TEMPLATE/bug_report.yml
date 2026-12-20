@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug. **Before submitting:** check that the graph is fresh (`astria status`, `astria diagnose`) — most "wrong answers" are stale graphs.
+        Thanks for taking the time to report a bug. **Before submitting:** check that the graph is fresh (`astria status`, `astria doctor --integrity`) — most "wrong answers" are stale graphs.
         ⚠️ Please redact any sensitive paths or values from pasted output (file names from private repos, env values, API keys).
   - type: textarea
     id: what-happened

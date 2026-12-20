@@ -6,6 +6,15 @@ pub fn explain_with_neighbors(
     db_path: &str,
     node_id: &str,
 ) -> astria_core::Result<Option<ExplainResult>> {
+    explain_filtered(db, db_path, node_id, None)
+}
+
+pub fn explain_filtered(
+    db: &Connection,
+    db_path: &str,
+    node_id: &str,
+    relation: Option<&str>,
+) -> astria_core::Result<Option<ExplainResult>> {
     let transaction = read_snapshot(db)?;
     let loaded = load_graph(db, db_path)?;
 
@@ -60,13 +69,25 @@ pub fn explain_with_neighbors(
         // (neighbor → this node, e.g. the neighbor calls it). Rendering
         // every connection as if the explained node were the source
         // inverts caller/callee and misleads agents reading it.
+        // Select a matching edge in either direction before ranking and truncation.
         let forward = loaded
             .graph
             .edges_directed(idx, Direction::Outgoing)
-            .find(|e| e.target() == neighbor)
+            .find(|e| e.target() == neighbor && relation.is_none_or(|r| e.weight().relation == r))
             .map(|e| e.weight());
         let outgoing = forward.is_some();
-        let edge = forward.or_else(|| edge_between(&loaded.graph, idx, neighbor));
+        let edge = forward.or_else(|| {
+            loaded
+                .graph
+                .edges_directed(idx, Direction::Incoming)
+                .find(|e| {
+                    e.source() == neighbor && relation.is_none_or(|r| e.weight().relation == r)
+                })
+                .map(|e| e.weight())
+        });
+        if edge.is_none() {
+            continue;
+        }
         neighbors.push(EdgeInfoResult {
             neighbor_id: neighbor_data.id.clone(),
             neighbor_label: neighbor_data.label.clone(),

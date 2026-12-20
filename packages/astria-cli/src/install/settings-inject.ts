@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { writeTextAtomic } from './atomic';
+import { PROJECT_MD_SECTION } from './markdown-inject';
 import { DEFAULT_QUERY_BUDGET } from '../defaults';
 
 /// Strip JSONC comments (// and /* */) outside string literals, then the
@@ -442,12 +443,7 @@ description: astria knowledge graph context
 alwaysApply: true
 ---
 
-This project has an astria knowledge graph at .astria/.
-
-Rules:
-- MUST read .astria/graph_report.md before searching files for architecture or codebase questions
-- MUST use \`astria query "<question>"\`, \`astria path "<A>" "<B>"\`, or \`astria explain "<concept>"\` for cross-module questions — do NOT grep/read files directly for these
-- After modifying code files, run \`astria update .\` to keep the graph current
+${PROJECT_MD_SECTION}
 `;
 
 export function injectCursorRule(projectDir: string): boolean {
@@ -1108,12 +1104,7 @@ export const KIRO_STEERING = `---
 inclusion: always
 ---
 
-astria: A knowledge graph of this project lives in \`.astria/\`.
-
-Rules:
-- MUST read \`.astria/graph_report.md\` before searching files for architecture or codebase questions
-- MUST use \`astria query\`, \`astria path\`, or \`astria explain\` for cross-module questions — do NOT grep/read files directly
-- After modifying code files, run \`astria update .\` to keep the graph current
+${PROJECT_MD_SECTION}
 `;
 
 export function injectKiroSteering(projectDir: string): boolean {

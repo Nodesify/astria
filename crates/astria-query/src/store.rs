@@ -398,25 +398,6 @@ pub(crate) fn below_semantic_floor(edge: &EdgeData, floor: f64) -> bool {
     floor > 0.0 && edge.confidence.eq_ignore_ascii_case("SEMANTIC") && edge.strength() < floor
 }
 
-/// The strongest edge connecting `a` and `b`, in either direction.
-pub(crate) fn edge_between(
-    graph: &DiGraph<NodeData, EdgeData>,
-    a: NodeIndex,
-    b: NodeIndex,
-) -> Option<&EdgeData> {
-    let forward = graph
-        .edges_directed(a, Direction::Outgoing)
-        .find(|e| e.target() == b)
-        .map(|e| e.weight());
-    match forward {
-        Some(w) => Some(w),
-        None => graph
-            .edges_directed(b, Direction::Outgoing)
-            .find(|e| e.target() == a)
-            .map(|e| e.weight()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,8 +1,8 @@
 import { explainNode } from '../native';
 
-export async function explainCommand(node: string, opts: { graph: string; json?: boolean }) {
+export async function explainCommand(node: string, opts: { graph: string; relation?: string; json?: boolean }) {
   try {
-    const result = explainNode(opts.graph, node);
+    const result = explainNode(opts.graph, node, opts.relation);
     if (!result) {
       console.log(`Node "${node}" not found`);
       return;
@@ -30,7 +30,7 @@ export async function explainCommand(node: string, opts: { graph: string; json?:
       console.log(`  Hyperedges: ${result.hyperedges.join(', ')}`);
     }
 
-    if (result.neighbors.length > 0) {
+    if (opts.relation || result.neighbors.length > 0) {
       console.log(`\nConnections (${result.neighborCount}):`);
       for (const n of result.neighbors) {
         const loc = n.neighborFile

@@ -15,9 +15,9 @@ Follow these steps in order. Do not skip steps.
 
 ### Step 1 - Build or update the graph
 
-Run `astria update . --if-stale 10`. It builds the graph when missing, refreshes it when the last build is more than 10 minutes old, and exits immediately when fresh.
+For Git change review, run `astria risk` directly without building a graph. For navigation, check `astria status`. If the graph is missing or stale and no refresh is active, use `astria update .` with the saved indexing policy.
 
-After `update`, verify with `astria stats --graph .` that Nodes > 0 (an incremental update with no changes correctly reports 0 nodes added). If Nodes is 0, tell the user no supported files were found and point them at `astria stats --graph .` and the language-support reference for which file types were detected.
+After `update`, verify with `astria status --stats --graph .` that Nodes > 0 (an incremental update with no changes correctly reports 0 nodes added). If Nodes is 0, tell the user no supported files were found and point them at `astria status --stats --graph .` and the language-support reference for which file types were detected.
 
 ### Step 2 - Read the graph report
 
@@ -69,7 +69,7 @@ Instead, use these astria commands:
 | "How does X connect to Y?" | `astria path "X" "Y"` |
 | "What does X do?" | `astria explain "X"` |
 | "What is the architecture?" | Read `.astria/wiki/index.md` if present, else `.astria/graph_report.md` |
-| "Give me a navigable overview" | `astria wiki --graph .` then read `.astria/wiki/index.md` |
+| "Give me a navigable overview" | `astria export wiki --graph .` then read `.astria/wiki/index.md` |
 | "Find all references to X" | `astria query "X" --depth 3` |
 | "What community is X in?" | `astria explain "X"` |
 
@@ -141,7 +141,7 @@ the answer instead of letting the label stand.
   method-set satisfaction) — possible implementations for
   dependency-injection flows, NOT proven runtime calls. `inherits` edges
   carry the class's own extends/implements clause to the resolved base.
-- `graph_stats` (and `astria stats`) disclose extraction completeness per
+- `graph_stats` (and `astria status --stats`) disclose extraction completeness per
   file (`complete`, `partial`, `suspicious_empty`, `unsupported`,
   `skipped`): before concluding "no relationship exists", check that the
   files involved were fully extracted.
@@ -280,7 +280,7 @@ Repeated queries leave a trace: node pairs that keep coming up across distinct q
 `astria hook install|uninstall|status` — per-machine git hooks that run a quiet, freshness-throttled `astria update .` after every code commit, branch switch, and merge (including the merges `git pull` creates), so the graph stays current without anyone remembering to run `update`. Skips while a rebase is in progress; re-run `astria hook install` after upgrading astria to refresh the installed template. `astria hook-guard <mode>` installs the editor PreToolUse guard (`search | read | gemini`); when the graph has evidence for the tool call, the guard names matching symbols with their `file:line` locations and a ready-to-run query instead of a generic reminder (disable with `ASTRIA_HOOK_CONTEXT=0`).
 
 
-### `astria stats [options]`
+### `astria status --stats [options]`
 
 Quick graph health check: node count, edge count, communities, files.
 
@@ -300,17 +300,17 @@ astria export --format cypher --out astria.cypher       # idempotent MERGE scrip
 astria export --format falkordb --out astria.cypher     # Cypher for FalkorDB/Redis
 ```
 
-`--format html` writes a self-contained interactive viewer (opens as community bubbles; click to expand, search symbols or community names to jump, focus a node to see its relation-labeled neighbors, "All nodes" for the full graph). `--mode standard` allows up to 5,000 nodes; `--mode large` lifts the cap. For a filesystem-hierarchy view instead, `astria tree --out tree.html`.
-`--neo4j-push <bolt://host:port>` pushes the cypher export live to Neo4j; `--redis-push <host:port>` pushes a falkordb export to FalkorDB/Redis. (Obsidian is a wiki format: `astria wiki --format obsidian`.)
+`--format html` writes a self-contained interactive viewer (opens as community bubbles; click to expand, search symbols or community names to jump, focus a node to see its relation-labeled neighbors, "All nodes" for the full graph). `--mode standard` allows up to 5,000 nodes; `--mode large` lifts the cap. For a filesystem-hierarchy view instead, `astria export tree --out tree.html`.
+`--neo4j-push <bolt://host:port>` pushes the cypher export live to Neo4j; `--redis-push <host:port>` pushes a falkordb export to FalkorDB/Redis. (Obsidian is a wiki format: `astria export wiki --format obsidian`.)
 
-### `astria wiki [options]`
+### `astria export wiki [options]`
 
 Wikipedia-style markdown wiki of the graph: `index.md` plus one article per community and per god node, cross-linked with relative markdown links. Readable by any agent without the CLI — point an agent at `.astria/wiki/index.md` and it navigates by reading files.
 
 ```
-astria wiki --graph .              # writes .astria/wiki/
-astria wiki --out docs/wiki        # e.g. for GitHub
-astria wiki --format obsidian --out my-vault   # Obsidian vault + canvas
+astria export wiki --graph .              # writes .astria/wiki/
+astria export wiki --out docs/wiki        # e.g. for GitHub
+astria export wiki --format obsidian --out my-vault   # Obsidian vault + canvas
 ```
 
 ## Post-Edit Protocol
@@ -340,7 +340,7 @@ This keeps the graph current so subsequent queries reflect your changes.
 **"Query returns no results"**
 - Try different search terms (partial matches work)
 - Use broader terms: "auth" instead of "authenticateUserWithOAuth"
-- Check `astria stats` to verify graph has data
+- Check `astria status --stats` to verify graph has data
 
 **"Graph seems stale"**
 - Run `astria update .` for incremental refresh

@@ -5,7 +5,7 @@ import { writeTextAtomic, withInstallLock } from './atomic';
 
 /// Bumped whenever the hook scripts change, so that the installer refreshes
 /// the hooks an earlier release wrote.
-const HOOK_VERSION = '7';
+const HOOK_VERSION = '8';
 
 /// Whether two paths name the same file.
 function sameFile(a: string, b: string): boolean {
@@ -62,74 +62,20 @@ const ASTRIA_HOOK_VERSION = '${HOOK_VERSION}';
 // choose what runs here.
 ${cliEntryLine(entry)}
 const { spawn } = require('child_process');
-const fs = require('fs');
-const astriaPath = require('path');
-// The refresh runs detached so a slow rebuild never blocks a commit, push,
-// checkout or merge. A lock keeps one update per repository; bursts of
-// commits therefore coalesce instead of stacking builders. A watchdog kills
-// an update that runs past the deadline, and a stale lock is reclaimed.
-const ASTRIA_UPDATE_TIMEOUT_MS = (() => {
-  const seconds = Number(process.env.ASTRIA_HOOK_TIMEOUT ?? '900');
-  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 900000;
-})();
-const ASTRIA_UPDATE_LOCK_STALE_MS = Math.max(ASTRIA_UPDATE_TIMEOUT_MS + 60000, 1200000);
-const ASTRIA_UPDATE_IF_STALE = process.env.ASTRIA_HOOK_IF_STALE ?? '30';
-const ASTRIA_UPDATE_WORKER = [
-  "const { spawn } = require('child_process');",
-  "const fs = require('fs');",
-  "const [entry, lockDir, timeoutMs, ifStale] = process.argv.slice(1);",
-  "const release = () => { try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch {} };",
-  "process.on('exit', release);",
-  "const args = [entry, 'update', '.', '--quiet'];",
-  "if (ifStale && ifStale !== '0') args.push('--if-stale', ifStale);",
-  "const child = spawn(process.execPath, args, { stdio: ['ignore', 1, 2], windowsHide: true });",
-  "let killer = null;",
-  "let grace = null;",
-  "const finish = () => { if (killer) clearTimeout(killer); if (grace) clearTimeout(grace); process.exit(0); };",
-  "child.once('error', finish);",
-  "child.once('exit', finish);",
-  "killer = setTimeout(() => {",
-  "  try { child.kill('SIGTERM'); } catch {}",
-  "  grace = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} process.exit(0); }, 5000);",
-  "}, Number(timeoutMs));",
-].join('\\n');
 function runAstriaUpdate() {
-  if (!existsSync(ASTRIA_CLI_ENTRY)) {
-    console.error('[astria] the CLI that installed this hook is gone (' + ASTRIA_CLI_ENTRY + ') - run "astria hook install" to re-link it');
-    return;
-  }
-  const lockDir = astriaPath.join('.astria', 'update.lock');
+  if (!existsSync(ASTRIA_CLI_ENTRY)) return;
+  const fs = require('fs');
+  const fd = fs.openSync(path.join('.astria', 'update.log'), 'a');
   try {
-    try {
-      fs.mkdirSync(lockDir);
-    } catch (err) {
-      if (!err || err.code !== 'EEXIST') return;
-      let age;
-      try { age = Date.now() - fs.statSync(lockDir).mtimeMs; } catch { return; }
-      if (age < ASTRIA_UPDATE_LOCK_STALE_MS) return;
-      fs.rmSync(lockDir, { recursive: true, force: true });
-      fs.mkdirSync(lockDir);
-    }
-    const logFd = fs.openSync(astriaPath.join('.astria', 'update.log'), 'a');
-    let worker;
-    try {
-      worker = spawn(process.execPath, [
-        '-e',
-        ASTRIA_UPDATE_WORKER,
-        ASTRIA_CLI_ENTRY,
-        lockDir,
-        String(ASTRIA_UPDATE_TIMEOUT_MS),
-        ASTRIA_UPDATE_IF_STALE,
-      ], {
-        detached: true,
-        stdio: ['ignore', logFd, logFd],
-        windowsHide: true,
-      });
-    } finally {
-      fs.closeSync(logFd);
-    }
-    worker.unref();
-  } catch {}
+    const args = [ASTRIA_CLI_ENTRY, 'update', '.', '--quiet', '--if-stale', process.env.ASTRIA_HOOK_IF_STALE ?? '30'];
+    const child = spawn(process.execPath, args, {
+      detached: true, windowsHide: true, stdio: ['ignore', fd, fd],
+    });
+    child.on('error', () => {});
+    child.unref();
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 `;
 }
