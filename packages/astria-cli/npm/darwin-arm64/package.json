@@ -1,6 +1,6 @@
 {
   "name": "@nodesify/astria-darwin-arm64",
-  "version": "1.11.2",
+  "version": "2.0.0",
   "cpu": [
     "arm64"
   ],
