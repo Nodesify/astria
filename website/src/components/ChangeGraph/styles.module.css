@@ -1,0 +1,369 @@
+.review {
+  --edge: var(--ifm-color-emphasis-300);
+  background: var(--ifm-background-surface-color);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  box-shadow: 0 12px 48px -20px rgb(0 0 0 / 22%);
+  overflow: hidden;
+  text-align: left;
+}
+
+.review code {
+  background: none;
+  color: var(--ifm-heading-color);
+  font-size: 0.875rem;
+  border: none;
+  padding: 0;
+}
+
+.toolbar,
+.detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 24px;
+  gap: 16px;
+}
+
+.toolbar {
+  border-bottom: 1px solid var(--edge);
+}
+
+.command span {
+  color: var(--ifm-color-emphasis-600);
+}
+
+.command span:first-child {
+  color: var(--ifm-color-primary);
+  margin-right: 6px;
+}
+
+.commit {
+  display: none;
+}
+
+.toolbar code a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.coverage,
+.detail a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 500;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+}
+
+.coverage,
+.coverage:hover {
+  color: var(--ifm-color-warning-darkest);
+}
+
+[data-theme='dark'] .coverage,
+[data-theme='dark'] .coverage:hover {
+  color: #ffbd73;
+}
+
+.canvas {
+  --ink: var(--ifm-heading-color);
+  --mo-light: color-mix(in srgb, var(--ast-accent) 10%, transparent);
+  padding: 0 5%;
+  background-color: var(--ifm-background-color);
+  background-image: radial-gradient(circle, var(--edge) 0.9px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+[data-theme='dark'] .canvas {
+  background-color: #141516;
+}
+
+.graph {
+  position: relative;
+  display: grid;
+  grid-template-columns: 27% 9.5% 27% 9.5% 27%;
+  grid-template-rows: 1fr 1fr;
+  height: clamp(232px, 31svh, 350px);
+  align-items: center;
+}
+
+.paths {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  stroke: var(--ast-accent);
+  pointer-events: none;
+}
+
+.paths path {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.75;
+}
+
+.node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 13px clamp(12px, 1.45vw, 22px);
+  gap: 2px;
+  color: var(--ifm-color-emphasis-700);
+  background: var(--ifm-background-surface-color);
+  font: inherit;
+  border: 1px solid var(--ifm-color-emphasis-400);
+  border-radius: 8px;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 5%);
+  cursor: pointer;
+  transition: background 160ms, border-color 160ms, box-shadow 160ms;
+}
+
+.node:first-of-type {
+  grid-area: 1 / 1 / 3;
+}
+
+.node:nth-of-type(2) {
+  grid-area: 1 / 3;
+}
+
+.node:nth-of-type(3) {
+  grid-area: 2 / 3;
+}
+
+.node:last-of-type {
+  grid-area: 1 / 5 / 3;
+}
+
+.node:not(:first-of-type)::before,
+.node:is(:first-of-type, :nth-of-type(3))::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  background: var(--ast-accent);
+  border: 2px solid var(--ifm-background-surface-color);
+  border-radius: 50%;
+}
+
+.node::before {
+  left: -6px;
+}
+
+.node::after {
+  right: -6px;
+}
+
+.node:hover,
+.node[aria-pressed='true'] {
+  border-color: var(--ast-accent);
+  background: color-mix(in srgb, var(--ast-accent) 7%, var(--ifm-background-surface-color));
+}
+
+.node[aria-pressed='true'] {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ast-accent) 13%, transparent);
+}
+
+.kind,
+.location {
+  font-size: 0.8125rem;
+}
+
+.kind {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 500;
+}
+
+.kind::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: var(--ifm-color-emphasis-500);
+  border-radius: 50%;
+}
+
+.node:first-of-type .kind::before {
+  background: var(--ast-accent);
+}
+
+.node:last-of-type .kind::before {
+  background: none;
+  border: 1px dashed currentColor;
+}
+
+.node[aria-pressed='true'] .kind {
+  color: var(--ifm-color-primary);
+}
+
+.node code {
+  font-weight: 500;
+  white-space: nowrap;
+  font-size: clamp(0.8125rem, 1.08vw, 1rem);
+}
+
+.location {
+  font-family: var(--ifm-font-family-monospace);
+  color: var(--ifm-color-emphasis-600);
+}
+
+.detail {
+  min-height: 62px;
+  border-top: 1px solid var(--edge);
+  font-size: 0.9375rem;
+}
+
+@media (min-width: 997px) and (max-width: 1199px) {
+  .canvas {
+    padding: 0 2%;
+  }
+  .node {
+    padding-inline: 10px;
+  }
+}
+
+@media (max-width: 996px) {
+  .canvas {
+    padding: 20px 24px;
+  }
+
+  .paths,
+  .node:is(:first-of-type, :nth-of-type(3))::after {
+    display: none;
+  }
+
+  .graph {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    gap: 10px;
+  }
+
+  .node {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 8px;
+    padding: 8px 12px;
+    text-align: left;
+  }
+
+  .node:not(:first-of-type) {
+    margin-left: 24px;
+  }
+
+  .node:last-of-type {
+    margin-left: 48px;
+  }
+
+  .node:not(:first-of-type)::before {
+    width: 14px;
+    height: calc(50% + 12px);
+    top: -12px;
+    left: -15px;
+    border: solid var(--ast-accent);
+    border-width: 0 0 1.5px 1.5px;
+    border-radius: 0 0 0 6px;
+    background: none;
+  }
+
+  .node:nth-of-type(3)::before {
+    top: calc(-100% - 24px);
+    height: calc(150% + 24px);
+  }
+
+  .node:last-of-type::before {
+    border-style: dashed;
+  }
+
+  .node code {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    font-size: 0.9375rem;
+  }
+
+  .detail {
+    min-height: 82px;
+  }
+}
+
+@media (max-width: 700px) {
+  .toolbar {
+    padding: 0 12px;
+    gap: 4px;
+  }
+
+  .command {
+    display: none;
+  }
+
+  .commit {
+    display: inline;
+  }
+
+  .coverage {
+    gap: 4px;
+    font-size: 0.8125rem;
+  }
+
+  .detail {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 8px 12px 0;
+    gap: 0;
+  }
+
+  .toolbar code,
+  .node code {
+    font-size: 0.8125rem;
+  }
+
+  .canvas {
+    padding: 12px;
+  }
+
+  .node {
+    padding: 5px 8px;
+    line-height: 1.35;
+    min-height: 46px;
+  }
+
+  .node:not(:first-of-type) {
+    margin-left: 16px;
+  }
+
+  .node:last-of-type {
+    margin-left: 32px;
+  }
+
+  .node:not(:first-of-type)::before {
+    left: -10px;
+    width: 9px;
+  }
+
+  .detail {
+    font-size: 0.875rem;
+    min-height: 100px;
+    line-height: 1.45;
+  }
+}
+
+@media (max-width: 379px) {
+  .commit {
+    display: none;
+  }
+
+  .node code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .node {
+    display: flex;
+    gap: 0;
+  }
+}

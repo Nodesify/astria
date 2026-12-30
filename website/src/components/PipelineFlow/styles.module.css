@@ -13,7 +13,7 @@
   padding: 1.15rem 1rem;
   background: var(--ifm-background-surface-color);
   border: 1px solid var(--ifm-color-emphasis-200);
-  border-radius: var(--ast-radius-lg, 16px);
+  border-radius: 8px;
 }
 
 .stage {
@@ -22,7 +22,7 @@
 
 [data-theme='dark'] .flow {
   background: rgba(255, 255, 255, 0.03);
-  border-color: var(--ast-dark-border, rgba(196, 181, 253, 0.14));
+  border-color: var(--ifm-color-emphasis-300);
 }
 
 .stage {
@@ -37,7 +37,7 @@
   border: 1px solid var(--ifm-color-emphasis-300);
   border-radius: 999px;
   padding: 0.42rem 0.95rem;
-  transition: border-color 0.15s var(--ast-ease, ease), box-shadow 0.15s var(--ast-ease, ease);
+  transition: border-color 0.15s var(--ast-ease);
 }
 
 [data-theme='dark'] .stage {
@@ -46,16 +46,12 @@
 
 .stage:hover {
   border-color: var(--ifm-color-primary-lighter);
-  box-shadow: 0 0 18px -4px rgba(139, 92, 246, 0.45);
 }
 
 .num {
   font-size: 0.66rem;
   font-weight: 700;
-  background: var(--aurora-gradient, linear-gradient(135deg, #8b5cf6, #d946ef, #22d3ee));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--ifm-color-primary);
 }
 
 .connector {
@@ -87,8 +83,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--aurora-b, #d946ef);
-  box-shadow: 0 0 8px rgba(217, 70, 239, 0.8);
+  background: var(--ast-accent);
   animation: travel 2.4s linear infinite;
 }
 

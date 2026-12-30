@@ -5,12 +5,12 @@
   padding: 1.35rem 1.4rem 1.15rem;
   background: var(--ifm-background-surface-color);
   border: 1px solid var(--ifm-color-emphasis-200);
-  border-radius: var(--ast-radius-lg, 16px);
+  border-radius: 8px;
 }
 
 [data-theme='dark'] .figure {
   background: rgba(255, 255, 255, 0.03);
-  border-color: var(--ast-dark-border, rgba(196, 181, 253, 0.14));
+  border-color: var(--ifm-color-emphasis-300);
 }
 
 .title {
@@ -110,7 +110,7 @@
   font-family: var(--ifm-font-family-monospace);
   font-size: 0.62rem;
   white-space: nowrap;
-  transition: bottom 0.9s var(--ast-ease, cubic-bezier(0.25, 0.6, 0.3, 1));
+  transition: bottom 0.9s var(--ast-ease);
 }
 
 .barValue {
@@ -126,12 +126,11 @@
 .barHit {
   width: 100%;
   border-radius: 6px 6px 3px 3px;
-  transition: height 0.9s var(--ast-ease, cubic-bezier(0.25, 0.6, 0.3, 1));
+  transition: height 0.9s var(--ast-ease);
 }
 
 .barRecall {
-  background: var(--aurora-gradient, linear-gradient(180deg, #8b5cf6, #d946ef, #22d3ee));
-  box-shadow: 0 0 16px rgba(139, 92, 246, 0.35);
+  background: var(--ast-accent);
 }
 
 .barHit {
@@ -177,7 +176,7 @@
 }
 
 .swatchRecall {
-  background: var(--aurora-gradient, linear-gradient(135deg, #8b5cf6, #d946ef, #22d3ee));
+  background: var(--ast-accent);
 }
 
 .swatchHit {
@@ -193,7 +192,7 @@
 }
 
 [data-theme='dark'] .stats {
-  border-top-color: var(--ast-dark-border, rgba(196, 181, 253, 0.14));
+  border-top-color: var(--ifm-color-emphasis-300);
 }
 
 .stat {
@@ -204,10 +203,7 @@
   font-family: var(--ifm-heading-font-family);
   font-size: 1.25rem;
   font-weight: 700;
-  background: var(--aurora-gradient, linear-gradient(135deg, #8b5cf6, #d946ef, #22d3ee));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--ifm-color-primary);
   font-variant-numeric: tabular-nums;
 }
 

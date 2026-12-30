@@ -1,49 +1,34 @@
 ---
 sidebar_position: 1
 title: Introduction
-description: astria turns any folder into a queryable knowledge graph — deterministic AST extraction in Rust, optional local embeddings, zero API keys.
-keywords: [knowledge graph, codebase, ast, tree-sitter, rust, agents, mcp]
+description: Choose a first Astria command for local Git change review, repository queries or coding agents.
+keywords: [astria, graphify, code review, git, callers, knowledge graph, mcp]
 ---
 
 # Introduction
 
-Astria, formerly `@nodesify/graphify`, helps you review staged changes and find callers before editing. Start with [`astria risk --staged`](./getting-started) in a Git repository. For repeated questions, `astria run .` builds a local graph using Rust and tree-sitter. Neither workflow needs an API key.
+Astria is a local code review tool. It reads a Git diff, finds the functions that changed and points you to callers and tests worth checking.
 
-```mermaid
-flowchart LR
-  F["Any folder"] --> R["astria run ."]
-  R --> DB[(".astria/db.sqlite")]
-  DB --> CLI["CLI queries"]
-  DB --> MCP["MCP server"]
-  DB --> EX["Wiki · Obsidian · HTML · GraphML"]
-  CLI --> H["Humans"]
-  MCP --> A["AI agents"]
-```
+## Choose a workflow
 
-Nodesify developed Astria independently of the Python [Graphify](https://github.com/Graphify-Labs/graphify) project that inspired it.
+- **[Review staged changes](./getting-started#review-staged-changes)** — `astria risk --staged` compares two Git snapshots in memory.
+- **[Explore a repository](./getting-started#build-a-local-graph)** — `astria run .` saves a graph in `.astria/` for repeat queries.
+- **[Connect a coding agent](./getting-started#connect-a-coding-agent)** — `astria setup` writes agent configuration, installs Git hooks in a repository and builds or refreshes the graph as needed.
 
-You drop into an unfamiliar repo and need to know: what is load-bearing here, what breaks if I change this, where does auth live, how do these two modules connect. Astria returns a budgeted graph view with source locations and explicit provenance. Historical corpus-to-query token ratios describe output size, while the [paired retrieval validation](./explanation/retrieval-validation) measures file recall, symbol retrieval, response budgets, and latency against pinned corpora.
+New to Astria? [Install the CLI](./getting-started#install) and try a staged review. You can do this without a saved graph or an API key.
 
-## Three things a folder full of files can't give you
+## Follow a change to its callers
 
-1. **Structure that survives the session** — hub files, god nodes, communities, and the blast radius of any change, stored in SQLite and refreshed incrementally as code changes.
-2. **An honest audit trail** — every edge is labeled `EXTRACTED` / `RESOLVED` / `INFERRED` / `SEMANTIC` / `AMBIGUOUS` with a numeric confidence score. You always know what was found in the source, uniquely bound, deduced, or judged by an LLM, and `--detail high` filters to only source-declared facts.
-3. **Answers for agents and humans** — query it from the CLI, from any AI agent via MCP, or just read the exported markdown wiki with plain file links.
+A change to a Rust helper in Astria affected how the parser identified calls. The review found two direct callers, including one inside the macro handler. An indirect path also reached a JavaScript walker. Reading the source revealed that JavaScript used a different branch.
 
-## Where to go next
+[Reproduce the review](./getting-started#read-a-review) and open the cited lines to see which callers need attention. A path in the graph describes a connection. Runtime behavior depends on the code that executes.
 
-- [AI workflow and evidence contract](./guides/ai-workflow) — a step-by-step procedure for agents, with source and uncertainty rules
+## Find a guide
 
-- [Getting started](./getting-started) — install and run your first graph
-- [Agent integration](./guides/mcp-and-agents) — wire the graph into Claude Code, Codex, Cursor, …
-- [CLI reference](./reference/cli) — every command and flag
-- [MCP tools reference](./reference/mcp-tools) — the ten tools your agent can call
-- [Wiki and exports](./guides/wiki-and-exports) — markdown wiki, Obsidian vault, HTML viewer, Neo4j
-- [Semantic enrichment](./guides/semantic-enrichment) — local embeddings and LLM backends
-- [Global graph](./guides/global-graph) — one queryable store across repos
-- [Memory and learning](./guides/memory-and-learning) — learned edges and curated Q/A memory
-- [Troubleshooting](./reference/troubleshooting) — when something looks wrong
-- [Benchmarks and evidence](./explanation/benchmarks) — measured numbers, the head-to-head vs the original Graphify, and the retrieval-quality harnesses (recall@k, blind judging, LoCoMo)
-- [Architecture](./explanation/architecture) — how the pipeline works under the hood
+- **Developers** can look up [CLI commands](./reference/cli), check [language support](./reference/language-support) or [diagnose a stale graph](./reference/troubleshooting).
+- **Agent users** can configure an [MCP client](./guides/mcp-and-agents), look up [MCP tools](./reference/mcp-tools) or follow the [evidence workflow](./guides/ai-workflow).
+- **Maintainers** can inspect the [graph model](./reference/graph-model), read about [extraction and indexing](./explanation/architecture) or check the [retrieval measurements](./explanation/retrieval-validation).
 
-Worked examples with honest reviews — the tool run on itself, including what the graph got *wrong* — live in the [`worked/`](https://github.com/Nodesify/astria/tree/main/worked) directory of the repository, alongside a [head-to-head comparison](https://github.com/Nodesify/astria/tree/main/worked/head-to-head) against the Python Graphify project that inspired it, run on the same corpus.
+## About the Graphify name
+
+Nodesify previously published Astria as `@nodesify/graphify`. Install `@nodesify/astria` and run `astria run .` to build a new graph from source. The Python [Graphify](https://github.com/Graphify-Labs/graphify) project inspired Astria and is developed independently.

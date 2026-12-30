@@ -13,44 +13,18 @@ wiki, tree and callflow exports. Refresh requests share a per-repository
 queue. Check `astria status` for running or queued updates. Rerun
 `astria hook install` to replace previously installed Git workers.
 
+## Common commands
 
-```mermaid
-flowchart LR
-  subgraph Build
-    B1["run"]
-    B2["update"]
-    B3["watch"]
-    B4["setup"]
-    B5["scip"]
-  end
-  subgraph Query
-    Q1["query"]
-    Q2["explain"]
-    Q3["map"]
-    Q4["path"]
-    Q5["affected"]
-  end
-  subgraph Export
-    E1["wiki"]
-    E2["export"]
-  end
-  subgraph Memory
-    M1["save-result"]
-    M2["reflect"]
-    M3["global"]
-  end
-  subgraph Integrate
-    I1["mcp"]
-    I2["install"]
-    I3["hook"]
-    I4["doctor"]
-  end
-  Build --> Query --> Export
-  Query --> Memory
-  Query --> Integrate
-```
+| Task | Command |
+| --- | --- |
+| [Review a staged change](#graph-health) | `astria risk --staged` |
+| [Build a graph](#building-the-graph) | `astria run .` |
+| [Refresh after edits](#building-the-graph) | `astria update .` |
+| [Trace callers](#querying) | `astria affected <node-id>` |
+| [Configure an agent](#assistant-integration) | `astria setup` |
+| [Check an installation](#installation-diagnostics) | `astria doctor` |
 
-All query and read commands accept `--graph .` to point at an existing `.astria/` directory (defaults to the current directory); mutating commands (`run`, `update`, `watch`, `merge`, `diff`, `global`, `add`, `scip`, `save-result`, `reflect`, `install`) operate on their own arguments instead — `add`, `save-result`, and `reflect` also accept `--graph`.
+Query and read commands use the current directory by default. Use `--graph <path>` to select a project that already has an `.astria/` directory. Commands that write data take their own path arguments. The `add`, `save-result` and `reflect` commands also accept `--graph`.
 
 ## Building the graph
 
