@@ -34,7 +34,7 @@ function redirectsForMovedDocs(existingPath) {
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'astria',
-  tagline: 'Understand a codebase before you touch it',
+  tagline: 'Find affected callers before you commit',
   favicon: 'img/favicon.svg',
   url: 'https://nodesify.github.io',
   baseUrl: '/astria/',
@@ -159,7 +159,7 @@ const config = {
         {
           name: 'description',
           content:
-            'Turn any folder into a queryable knowledge graph. Deterministic AST extraction in Rust, local embeddings, zero API keys.',
+            'Review staged Git changes locally, trace affected callers and inspect related tests. Astria was formerly @nodesify/graphify.',
         },
         {
           property: 'og:image',

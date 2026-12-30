@@ -129,7 +129,7 @@ AST citations use one-based lines. Queries return qualifying relationships betwe
 astria explain <node> [--graph .] [--json]      # Explain a node and its connections
 astria query <question> [--seed <symbol>]... [--dfs] [--depth 2] [--budget 2000] [--directed] [--detail high] [--cursor N] [--no-embed] [--json] [--graph .]  # BFS/DFS traversal; --seed anchors it at known symbols
 astria path <A> <B> [--directed] [--detail high] [--json] [--graph .]   # Shortest path between two concepts
-astria affected <node> [--depth 2] [--relation R] [--json] [--graph .]  # Blast radius - what breaks if you change this node
+astria affected <node> [--depth 2] [--relation R] [--json] [--graph .]  # Indexed consumers within the chosen scope
 astria map [--budget 2000] [--detail high] [--json] [--graph .]  # PageRank-ranked repo map with top symbols
 astria status --stats [--graph .] [--json]               # Node/edge/community counts
 astria god-nodes [--graph .] [--json]           # Highest-degree hub nodes (MCP god_nodes parity)
@@ -154,6 +154,8 @@ astria history [--limit 20] [--graph .]        # Show recent query history
 
 `path` reports conservative confidence: among equal-length shortest routes it returns the one whose weakest hop is weakest, marks that hop with `*`, and ends with a summary naming it (plus the equal-route count when there was a tie). Each hop prints its evidence — `[EXTRACTED]`/`[DECLARED]` stay bare; other classes show their numeric score, e.g. `[INFERRED 0.75]`. Weaker parallel edges between the same pair are preserved as `also seen` lines instead of being dropped.
 
+`affected` shows source status, depth (0–32) and the relation filter even when no consumers match. Depth zero follows no edges. Empty results only cover the indexed relationships in that scope. Check dynamic dispatch and runtime configuration separately. When source status is unknown, run `astria status`. For a stale index, run `astria update .` and repeat the lookup.
+
 `affected` reports the evidence tier of every hop. `RESOLVED` (the default case) marks a call expression extracted from source whose name bound to exactly one definition — trustworthy for impact analysis. `EXTRACTED` marks directly-verified facts (contains/imports). Hops reached through `INFERRED` edges — no source locus, or a name too common to bind — are marked with a legend line, so a blast radius never presents guesswork as verified. A seed expands to every member nested under it — a file's classes and the methods inside them — so callers of a method are reported from the file's own blast radius. A file path is a valid seed (`astria affected crates/core/src/lib.rs`): it names that file's node, so the result starts from the file's own edges — the files that import it included — and then expands to the symbols the file declares.
 
 `god-nodes`, `communities`, and `explain --relation` give the CLI the same answers the [MCP tools](./mcp-tools) expose, so scripts and non-MCP agents can reach them too.
@@ -164,7 +166,7 @@ Rust binds qualified paths through the module layout rather than by name: `crate
 
 `status` judges freshness from the graph itself, not just file timestamps: every `run`/`update` stamps the npm CLI version and the extraction-rules version into the graph, and `status --json` exposes them (`astriaVersion`, `extractionHashVersion`, `currentExtractionHashVersion`, `extractionOutdated`) so tooling can detect a graph that predates the installed binary's extraction rules. Graphs built before stamping report nulls.
 
-CLI and MCP share hybrid retrieval and load a fresh SQLite graph snapshot for each request. Query output reports when the graph was last built, so agents can judge freshness. Repeated queries promote recurring node pairs into `learned` edges — see [learning from usage](#learning-from-usage).
+CLI and MCP queries reuse a graph snapshot and its published file manifest while the database path and generation match. They rediscover local files and check content hashes on each query. `status` also checks the report and exported graph. See [learning from usage](#learning-from-usage) for how recurring node pairs become `learned` edges.
 
 Query ranking favors complete identifier matches and implementing definitions. Explicit requests for tests, examples, or documentation retain those results; inline Rust test functions are classified from their test attributes and modules. JavaScript and TypeScript extraction includes functions assigned to variables, object properties, members, and CommonJS exports. TypeScript receivers can resolve through declared types, constructor parameter properties, typed fields and locals, and `new` assignments. Bindings remain scoped to their function or block; unambiguous instance-field assignments can supply type evidence, while conflicting, deleted, computed-unknown, static, or shadowed bindings remain unresolved. These are source-derived bindings, not proof of runtime dispatch. Python overload declarations yield to a concrete implementation in the same scope, preserving its body and documentation.
 
@@ -217,6 +219,8 @@ Read-only health report over an existing graph: dangling edge endpoints (stub vs
 `health` scores code-health heuristics (unreachable-symbol candidates, file cycles, hub concentration, and staleness) from 0 to 100. `--min-score <n>` exits non-zero when the score falls below `n`, which is the direct CI form (`astria health --min-score 70 || exit 1`); without it the command always exits 0, since a report that only prints is not a gate.
 
 `risk` produces a source-based change review using the same engine as `merge-gate` and `prs`. It reads Git objects and source bytes into memory, without checking out revisions or updating the published graph. The default compares HEAD with the working tree, including untracked files; `--staged` compares HEAD with the index. `--base origin/main --head HEAD` compares the merge base with the specified head; head defaults to HEAD, and range mode cannot be combined with `--staged`.
+
+Read the coverage summary first. The text report groups callers across snapshots and shows direct consumers, indirect consumers, inferred relationships, related tests and removed consumers before listing the declarations. Check the paths for the evidence in each snapshot. `--json` keeps the individual records.
 
 Changed line hunks select their innermost declarations. Before/after source graphs retain evidence for removed APIs, deleted files and renames. The report includes changed declarations, surviving and also-removed consumers, complete relationship chains with evidence classes, related test consumers, and file-based CODEOWNERS matches with rule locations. Type-signature edits include member consumers; method-only edits do not seed unrelated siblings. Commit IDs, source-content digests, before/after indexed-file counts and total indexing/review time identify the analyzed snapshots and their cost.
 
@@ -286,7 +290,11 @@ astria version [--json]             # Long-form counterpart of -V
 astria merge-driver install|uninstall|run  # Gitattributes merge driver for the graph file
 ```
 
-`setup` is the one-command activation path: it detects installed agents (binaries and their configuration directories), installs the selected integrations, builds the graph when it is missing or stale, and runs a budgeted `repo_map` as a smoke test. In a git repository it also installs the post-commit/checkout/merge hooks unless `--no-git-hooks` is passed. `--no-build` stops after installation; `--platform` and `--all` override detection. It warns when `astria` is not on `PATH`, because the MCP configurations it writes name that command. `usage` reads `.astria/usage.jsonl`, which the MCP server appends to per tool call — counts, stale-source answers and average duration, local only (no question text, no network). `--since` accepts `30m`, `24h` or `7d`.
+`setup` is the one-command activation path: it detects installed agents (binaries and their configuration directories), installs the selected integrations, builds the graph when it is missing or stale, and runs a budgeted `repo_map` as a smoke test. In a git repository it also installs the post-commit/checkout/merge hooks unless `--no-git-hooks` is passed. `--no-build` stops after installation; `--platform` and `--all` override detection. It warns when `astria` is not on `PATH`, because the MCP configurations it writes name that command.
+
+`astria usage --since 7d` reads local MCP calls from `.astria/usage.jsonl`. Use durations such as `30m`, `24h` or `7d`. The file contains no questions and stays on disk. Counts cover tool calls only. They cannot identify people or measure CLI adoption. Only explicit client labels identify voluntary, required or automatic calls. Other calls are unknown. The stale rate uses calls with a known current status. The report shows the other calls separately.
+
+For successful local `query_graph` calls the report gives median query time and median source-check time by phase. `first` starts a new snapshot, `repeat` sees the same source state, and `afterEdit` sees a different state since the previous check on that snapshot. A newly published graph starts a new snapshot.
 
 ### Team serving & CI {#team-serving}
 

@@ -7,10 +7,10 @@ import Heading from '@theme/Heading';
 import styles from './index.module.css';
 
 const Stats = [
-  { value: '50–110×', label: 'fewer tokens per query, measured' },
-  { value: '25', label: 'languages via tree-sitter' },
-  { value: '0', label: 'API keys required' },
-  { value: '100%', label: 'local — your code never leaves' },
+  { value: '2', label: 'Git snapshots compared in memory' },
+  { value: '42', label: 'language configurations for indexing' },
+  { value: '0', label: 'API keys required for structural review' },
+  { value: '10', label: 'MCP tools for agents' },
 ];
 
 const features = [
@@ -26,10 +26,9 @@ const features = [
     ),
     description: (
       <>
-        Tree-sitter grammars in a native Rust core — no regex guessing, 25
-        languages. Every node is anchored at <code>file:line</code> and every
-        edge carries its provenance, so the same repo always produces the same
-        graph.
+        A native Rust core uses tree-sitter to identify declarations and calls.
+        Follow <code>file:line</code> links to check each relationship against
+        the source.
       </>
     ),
   },
@@ -113,9 +112,9 @@ const pipeline = ['detect', 'extract', 'build', 'cluster', 'analyze', 'report'];
 
 const marqueeItems = [
   'deterministic AST extraction',
-  '25 languages',
+  'local change review',
   'zero API keys',
-  '50–110× fewer tokens',
+  'staged diffs',
   'MCP-native',
   'local embeddings',
   'CI gates',
@@ -244,15 +243,14 @@ function HeroTerminal() {
         <span className={styles.terminalTitle}>agent — zsh</span>
       </div>
       <div className={styles.terminalBody}>
-        <div><span className={styles.tPrompt}>$</span> <span className={styles.tCmd}>astria query</span> <span className={styles.tArg}>"where does auth live?"</span></div>
+        <div><span className={styles.tPrompt}>$</span> <span className={styles.tCmd}>astria risk</span> <span className={styles.tArg}>--staged</span></div>
         <div className={styles.tOut}>
-          <div><span className={styles.tNode}>NODE</span>&nbsp;&nbsp;authenticate_user()&nbsp;&nbsp;<span className={styles.tLoc}>src/auth/auth.rs:45</span></div>
-          <div><span className={styles.tNode}>NODE</span>&nbsp;&nbsp;AuthMiddleware&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span className={styles.tLoc}>src/auth/middleware.rs:12</span></div>
-          <div><span className={styles.tEdge}>EDGE</span>&nbsp;&nbsp;AuthMiddleware <span className={styles.tRel}>─CALLS→</span> authenticate_user&nbsp;&nbsp;<span className={styles.tConf}>EXTRACTED · 0.97</span> <span className={styles.tLoc}>@middleware.rs:28</span></div>
-          <div><span className={styles.tProof}>✓ source-anchored</span>&nbsp;&nbsp;<span className={styles.tLoc}>2 nodes · 1 edge · budget kept</span></div>
+          <div><span className={styles.tNode}>Changed</span> extract_callee_name()</div>
+          <div><span className={styles.tEdge}>Direct</span> rust_macro_token_calls() <span className={styles.tLoc}>walkers.rs:497</span></div>
+          <div><span className={styles.tEdge}>Direct</span> walk_calls() <span className={styles.tLoc}>walkers.rs:1193</span></div>
+          <div><span className={styles.tConf}>Incomplete coverage</span> · check the source</div>
         </div>
-        <div><span className={styles.tPrompt}>$</span> <span className={styles.caret} /></div>
-        <div className={styles.tMeta}>~3,000 tokens · 73× fewer than reading the corpus · graph built 2m ago</div>
+        <div className={styles.tMeta}><a href="https://github.com/Nodesify/astria/blob/main/packages/astria-cli/README.md#review-a-real-change">See the full example</a> · condensed from commit 8e1b8af</div>
       </div>
     </div>
   );
@@ -268,15 +266,15 @@ function Hero() {
         <div className={styles.heroCopy}>
           <div className={clsx(styles.badge, styles.riseIn)}>
             <span className={styles.badgeDot} aria-hidden="true" />
-            v{version} — open-source code graphs with honest evidence
+            v{version} · formerly @nodesify/graphify
           </div>
           <Heading as="h1" className={clsx(styles.heroTitle, styles.riseIn)} style={{ animationDelay: '0.06s' }}>
-            Understand a codebase <span className={styles.heroAccent}>before you touch it</span>
+            Find affected callers <span className={styles.heroAccent}>before you commit</span>
           </Heading>
           <p className={clsx(styles.heroSubtitle, styles.riseIn)} style={{ animationDelay: '0.12s' }}>
-            <strong>{siteConfig.title}</strong> turns any folder into a queryable knowledge
-            graph — deterministic AST extraction in Rust, optional local-embedding
-            semantics, zero API keys, everything on your machine.
+            <strong>Astria</strong> reviews your staged changes locally. See which
+            callers and tests to check, follow the evidence to the source and
+            spot gaps in coverage. No setup or index required.
           </p>
           <div className={clsx(styles.heroActions, styles.riseIn)} style={{ animationDelay: '0.18s' }}>
             <Link className={clsx('button', 'button--lg', styles.primaryBtn)} to="/docs/getting-started">
@@ -433,8 +431,8 @@ export default function Home() {
   const { siteConfig } = useDocusaurusContext();
   return (
     <Layout
-      title={`${siteConfig.title} — queryable knowledge graphs for codebases`}
-      description="Turn any folder into a queryable knowledge graph. Deterministic AST extraction in Rust, local embeddings, zero API keys.">
+      title={`${siteConfig.title} — local code review for developers and agents`}
+      description="Review a staged Git diff locally and trace affected callers and tests. Astria was formerly @nodesify/graphify.">
       <Hero />
       <main>
         <StatsBand />

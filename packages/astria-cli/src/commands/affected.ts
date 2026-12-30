@@ -1,4 +1,4 @@
-import { affectedNode, graphFreshness } from '../native';
+import { affectedNode } from '../native';
 
 export async function affectedCommand(node: string, opts: {
   graph: string;
@@ -7,19 +7,18 @@ export async function affectedCommand(node: string, opts: {
   json?: boolean;
 }) {
   try {
-    const depth = parseInt(opts.depth, 10) || 2;
-    const result = affectedNode(opts.graph, node, depth, opts.relation);
-    let freshness;
-    try {
-      freshness = graphFreshness(opts.graph);
-    } catch {
-      freshness = { status: 'unknown' };
+    const depth = Number(opts.depth);
+    if (!/^\d+$/.test(opts.depth) || depth > 32) {
+      throw new Error('--depth must be an integer between 0 and 32.');
     }
+    const scope = `within depth ${depth} via ${opts.relation ?? 'all impact relations'}`;
+    const result = affectedNode(opts.graph, node, depth, opts.relation);
+    const freshness = { ...result.freshness, checkMode: 'current' };
     if (opts.json) {
       console.log(
         JSON.stringify(
           {
-            freshness, depth, relation: opts.relation,
+            freshness, depth, relation: opts.relation ?? null,
             seed: result.seed,
             seedLabel: result.seedLabel,
             total: result.total,
@@ -31,12 +30,18 @@ export async function affectedCommand(node: string, opts: {
       );
       return;
     }
-    if (freshness.status !== 'fresh') console.warn(`Source status: ${freshness.status}. Verify against current source.`);
+    if (freshness.status === 'fresh') {
+      console.log('Source status: fresh (checked now)');
+    } else if (freshness.status === 'unknown') {
+      console.warn('Source status: unknown. Run `astria status` and verify the current source.');
+    } else {
+      console.warn(`Source status: ${freshness.status}. Run \`astria update .\` before relying on these results.`);
+    }
     if (result.total === 0) {
-      console.log(`No indexed references found for "${result.seedLabel}" within depth ${depth}${opts.relation ? " via " + opts.relation : ""}. Runtime dependencies may be missing.`);
+      console.log(`No indexed references found for "${result.seedLabel}" ${scope}. Runtime dependencies may be missing.`);
       return;
     }
-    console.log(`Blast radius of "${result.seedLabel}" (depth ≤ ${depth}): ${result.total} node(s)`);
+    console.log(`Blast radius of "${result.seedLabel}" (${result.total} hits ${scope}):`);
     console.log();
     let lastDepth = 0;
     let sawInferred = false;

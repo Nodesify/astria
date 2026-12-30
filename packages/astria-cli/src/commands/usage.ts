@@ -13,12 +13,18 @@ export function usageCommand(opts: { graph: string; since: string; json?: boolea
     return;
   }
   if (summary.total === 0) {
-    console.log(`No agent tool usage recorded in the last ${opts.since}.`);
+    console.log(`No local MCP calls recorded in the last ${opts.since}.`);
     console.log('The MCP server writes .astria/usage.jsonl; start a session after installing it with `astria setup`.');
     return;
   }
-  console.log(`Agent tool usage (last ${opts.since}): ${summary.total} call(s)`);
+  console.log(`Local MCP calls (last ${opts.since}): ${summary.total} (${summary.failed} failed)`);
   for (const row of summary.byTool) console.log(`  ${row.tool}: ${row.count}`);
-  console.log(`Stale-source answers: ${summary.stale} (${(summary.staleRate * 100).toFixed(1)}%)`);
-  console.log(`Average duration: ${Math.round(summary.averageMs)} ms`);
+  console.log('Trigger counts use client labels. These calls do not measure unique users.');
+  for (const [trigger, count] of Object.entries(summary.byTrigger)) console.log(`  ${trigger}: ${count}`);
+  const rate = summary.staleRate === null ? 'unknown' : `${(summary.staleRate * 100).toFixed(1)}%`;
+  console.log(`Stale-source answers: ${summary.stale}/${summary.freshnessKnown} known (${rate}), ${summary.total - summary.freshnessKnown} unknown or unchecked`);
+  console.log(`Average call duration: ${Math.round(summary.averageMs)} ms`);
+  for (const row of summary.queryTimings) {
+    console.log(`  query_graph ${row.phase} (n=${row.count}): median ${row.medianMs} ms, median source check ${row.medianCheckMs} ms`);
+  }
 }

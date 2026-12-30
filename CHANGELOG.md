@@ -4,6 +4,18 @@ All notable changes to astria are documented here. Release notes with full
 narrative live on the [docs site blog](https://nodesify.github.io/astria/blog);
 this file is the per-version summary.
 
+## [Unreleased]
+
+- `risk` groups surviving callers across both revisions, puts the source
+  paths before declarations and separates coverage gaps by cause. Incomplete
+  coverage still gives an unknown score and exit code 1.
+- CLI and MCP `affected` now show the search scope and source status. MCP
+  distinguishes recent observations from a current scan.
+- Repeated queries reuse the published file manifest and check current
+  content hashes. `setup` skips a redundant scan when the graph is fresh.
+- `usage` reports local MCP trigger counts and median query and source-check
+  times. The stale rate uses calls with a known status.
+
 ## [2.0.0] — 2026-12-20
 
 - Breaking CLI changes: use `explain --relation`, `status --stats` and

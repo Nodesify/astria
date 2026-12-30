@@ -7,6 +7,8 @@ keywords: [install, npm, getting started, quickstart, astria]
 
 # Getting started
 
+Astria, formerly `@nodesify/graphify`, is a local code review tool from Nodesify. It is independent of the Python [Graphify](https://github.com/Graphify-Labs/graphify) project.
+
 ## Install
 
 ```bash
@@ -21,8 +23,12 @@ For an existing Git repository, try `astria risk --staged` on a staged
 change. It reads Git snapshots directly. Check the affected declarations,
 callers and tests, then verify any coverage gaps in source.
 
-For local exploration alone use `astria run .`. To install agent integrations
-and Git hooks too, run `astria setup` (use `--no-git-hooks` to skip Git hooks).
+This review needs no setup or persistent index. See the [worked change review](https://github.com/Nodesify/astria/blob/main/packages/astria-cli/README.md#review-a-real-change).
+
+For local exploration alone use `astria run .`. If you previously used
+`@nodesify/graphify`, this builds a new index in `.astria/` from source.
+Run `astria setup` to write agent configuration and install Git hooks in
+a Git repository. Use `--no-git-hooks` to skip Git hooks.
 It detects installed coding agents, registers
 the ones it finds, builds the graph when it is missing or stale, and runs a
 budgeted repo-map query as a smoke test:
@@ -145,7 +151,7 @@ astria reflect                         # aggregate memory outcomes into LESSONS.
 astria run . --global --as myrepo      # merge this repo into the cross-repo global graph
 ```
 
-`diagnose` is the first stop when a graph looks wrong (see [Troubleshooting](./reference/troubleshooting)); `health` scores code-health heuristics, and `risk` assesses changed files before a PR. The memory loop (`save-result` → `update` → `reflect`) turns settled questions into graph nodes — curated, on top of the automatic learned edges (see [Memory and learning](./guides/memory-and-learning)). The [global graph](./guides/global-graph) merges many repos into one queryable store, unifying shared external symbols across repos.
+`astria doctor --integrity` is the first stop when a graph looks wrong (see [Troubleshooting](./reference/troubleshooting)); `health` scores code-health heuristics, and `risk` assesses changed files before a PR. The memory loop (`save-result` → `update` → `reflect`) turns settled questions into graph nodes — curated, on top of the automatic learned edges (see [Memory and learning](./guides/memory-and-learning)). The [global graph](./guides/global-graph) merges many repos into one queryable store, unifying shared external symbols across repos.
 
 ## Excluding files
 

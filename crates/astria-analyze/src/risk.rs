@@ -1,7 +1,10 @@
 //! Source-grounded change review. Both revisions are extracted in memory;
 //! deleted APIs retain their old consumers without altering the checkout.
 mod impact;
+mod render;
 mod snapshot;
+
+pub use render::render;
 
 use astria_core::Result;
 use serde::Serialize;
@@ -39,7 +42,7 @@ pub struct ChangedDeclaration {
     pub owner_source: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EvidenceStep {
     pub from: String,
@@ -68,6 +71,22 @@ pub struct Consumer {
     pub path: Vec<EvidenceStep>,
 }
 
+// Classify at the point of detection. JSON carries each full diagnostic as
+// a string, while the human report groups it without parsing error text.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct CoverageIssue {
+    #[serde(skip)]
+    group: &'static str,
+    message: String,
+}
+
+impl CoverageIssue {
+    fn new(group: &'static str, message: String) -> Self {
+        Self { group, message }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewReport {
@@ -89,7 +108,7 @@ pub struct ReviewReport {
     pub inferred_consumers: usize,
     pub test_consumers: usize,
     pub coverage_complete: bool,
-    pub coverage_issues: Vec<String>,
+    pub coverage_issues: Vec<CoverageIssue>,
     pub unresolved_before: usize,
     pub unresolved_after: usize,
     pub files_indexed_before: usize,
@@ -125,8 +144,13 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
     let before = impact::build(before_sources);
     let after = impact::build(after_sources);
     let mut issues = Vec::new();
-    issues.extend(before.issues.iter().map(|s| format!("before: {s}")));
-    issues.extend(after.issues.iter().map(|s| format!("after: {s}")));
+    for (version, graph) in [("before", &before), ("after", &after)] {
+        issues.extend(
+            graph.issues.iter().map(|issue| {
+                CoverageIssue::new(issue.group, format!("{version}: {}", issue.message))
+            }),
+        );
+    }
     let mut declarations = Vec::new();
     let mut old_seeds = BTreeSet::new();
     let mut new_seeds = BTreeSet::new();
@@ -154,8 +178,9 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
         ] {
             let Some(path) = path else { continue };
             if !snapshot::is_code(path) {
-                issues.push(format!(
-                    "{version}: {path}: change has no structural dependency model"
+                issues.push(CoverageIssue::new(
+                    "Unsupported changes",
+                    format!("{version}: {path}: change has no structural dependency model"),
                 ));
                 continue;
             }
@@ -167,13 +192,17 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             {
                 // Includes mode-only and binary changes: not represented by line
                 // hunks and therefore outside the declaration impact model.
-                issues.push(format!(
-                    "{version}: {path}: metadata/binary change has no declaration hunks"
+                issues.push(CoverageIssue::new(
+                    "Unmapped declarations",
+                    format!("{version}: {path}: metadata/binary change has no declaration hunks"),
                 ));
             }
             if selected.is_empty() && (moved || !hunks.is_empty()) {
-                issues.push(format!(
-                    "{version}: {path}: changed source could not be mapped to declarations"
+                issues.push(CoverageIssue::new(
+                    "Unmapped declarations",
+                    format!(
+                        "{version}: {path}: changed source could not be mapped to declarations"
+                    ),
                 ));
             }
             for id in selected {
@@ -213,15 +242,16 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
         if verified.identity != after.identity
             || snapshot::resolve_commit(&root, "HEAD")? != head_now
         {
-            issues.push(
-                "source/index or HEAD changed during review; rerun on a stable snapshot".into(),
-            );
+            issues.push(CoverageIssue::new(
+                "Snapshot changed",
+                "Source, index or HEAD changed during review. Rerun on a stable snapshot.".into(),
+            ));
         }
         issues.extend(
             verified
                 .issues
                 .into_iter()
-                .map(|s| format!("verification: {s}")),
+                .map(|s| CoverageIssue::new("Snapshot verification", format!("verification: {s}"))),
         );
     }
     issues.sort();
@@ -285,84 +315,4 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
         files_indexed_after: after.files_indexed,
         indexing_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
     })
-}
-
-pub fn render(report: &ReviewReport) -> String {
-    let score = report
-        .score
-        .map(|s| format!("{s}/100 ({})", report.level))
-        .unwrap_or_else(|| "unknown — incomplete coverage".into());
-    let mut out = format!("# Change review\n\nCoverage: {}.\n\n{} changed file(s), {} declaration records, {} observed surviving consumers ({} direct, {} inferred, {} test consumers).\n\nBase: {}\nHead: {}\nScope: {}\n\n",
-        if report.coverage_complete { "all supported source analyzed" } else { "incomplete — missing evidence is unknown, not zero impact" },
-        report.changed_files.len(), report.declarations.len(), report.impacted, report.direct_consumers, report.inferred_consumers, report.test_consumers,
-        report.base_commit, report.head_commit.as_deref().unwrap_or(&report.after_identity), report.scope);
-    out.push_str("## Changed declarations\n\n");
-    for declaration in &report.declarations {
-        out.push_str(&format!(
-            "- {} {} [{}] at {}:{}–{} ({})",
-            declaration.change,
-            declaration.label,
-            declaration.snapshot,
-            declaration.file,
-            declaration.line,
-            declaration.end_line,
-            declaration.kind
-        ));
-        if !declaration.owners.is_empty() {
-            out.push_str(&format!(
-                " — owners {} ({})",
-                declaration.owners.join(", "),
-                declaration.owner_source.as_deref().unwrap_or("")
-            ));
-        }
-        out.push('\n');
-    }
-    out.push_str("\n## Review and validation focus\n\n");
-    for consumer in &report.consumers {
-        out.push_str(&format!(
-            "- {}{} at {}:{} [{}; {}; depth {}; {}] from {}",
-            if consumer.is_test { "test: " } else { "" },
-            consumer.label,
-            consumer.file,
-            consumer.line.unwrap_or(1),
-            consumer.snapshot,
-            consumer.evidence,
-            consumer.depth,
-            if consumer.still_present {
-                "present after change"
-            } else {
-                "also removed"
-            },
-            consumer.changed_id
-        ));
-        if !consumer.owners.is_empty() {
-            out.push_str(&format!(
-                " — owners {} ({})",
-                consumer.owners.join(", "),
-                consumer.owner_source.as_deref().unwrap_or("")
-            ));
-        }
-        out.push('\n');
-        for step in &consumer.path {
-            out.push_str(&format!(
-                "  - {} → {}: {} {} at {}:{}\n",
-                step.from,
-                step.to,
-                step.relation,
-                step.evidence,
-                step.file,
-                step.line.unwrap_or(1)
-            ));
-        }
-    }
-    out.push_str("\n## Coverage\n\n");
-    if report.coverage_complete {
-        out.push_str("All supported source in both review snapshots was analyzed.\n");
-    }
-    for issue in &report.coverage_issues {
-        out.push_str(&format!("- {issue}\n"));
-    }
-    out.push_str(&format!("\n{} / {} files indexed before/after in {} ms. Unresolved relationship targets: {} / {}.\n\nSecondary triage score: {score}. Formula: 2 per changed declaration plus 1 per surviving consumer, capped at 100.\n\nEvidence is structural reachability, not proof of runtime behavior. EXTRACTED/DECLARED = source facts; RESOLVED = unique name binding; INFERRED = heuristic. The weakest edge labels each complete chain. Source snapshots are rebuilt in memory and never overwrite the project graph.\n",
-        report.files_indexed_before, report.files_indexed_after, report.indexing_ms, report.unresolved_before, report.unresolved_after));
-    out
 }

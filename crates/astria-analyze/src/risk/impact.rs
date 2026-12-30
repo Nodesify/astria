@@ -1,5 +1,5 @@
 use super::snapshot::{is_code, Sources};
-use super::{ChangedDeclaration, Consumer, EvidenceStep};
+use super::{ChangedDeclaration, Consumer, CoverageIssue, EvidenceStep};
 use astria_extract::{ExtractedNode, Extraction};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::Path;
@@ -11,7 +11,7 @@ pub(super) struct Graph {
     incoming: HashMap<String, Vec<astria_extract::ExtractedEdge>>,
     members: HashMap<String, Vec<astria_extract::ExtractedEdge>>,
     owners: Vec<OwnerRule>,
-    pub issues: Vec<String>,
+    pub issues: Vec<CoverageIssue>,
     pub files_indexed: usize,
     pub identity: String,
     pub unresolved_edges: usize,
@@ -67,7 +67,11 @@ pub(super) fn build(sources: Sources) -> Graph {
         incoming: HashMap::new(),
         members: HashMap::new(),
         owners: owners(&sources.files),
-        issues: sources.issues,
+        issues: sources
+            .issues
+            .into_iter()
+            .map(|s| CoverageIssue::new("Unavailable source", s))
+            .collect(),
         files_indexed: 0,
         identity: sources.identity,
         unresolved_edges: 0,
@@ -78,13 +82,19 @@ pub(super) fn build(sources: Sources) -> Graph {
     if let Some(bytes) = sources.files.get(".astriaignore") {
         for line in String::from_utf8_lossy(bytes).lines() {
             if let Err(e) = ignore_builder.add_line(None, line) {
-                graph.issues.push(format!(".astriaignore: {e}"));
+                graph.issues.push(CoverageIssue::new(
+                    "Ignore rule errors",
+                    format!(".astriaignore: {e}"),
+                ));
             }
         }
     }
     let ignores = ignore_builder.build();
     if let Err(e) = &ignores {
-        graph.issues.push(format!(".astriaignore: {e}"));
+        graph.issues.push(CoverageIssue::new(
+            "Ignore rule errors",
+            format!(".astriaignore: {e}"),
+        ));
     }
     for (path, bytes) in sources.files {
         if !is_code(&path) {
@@ -96,9 +106,10 @@ pub(super) fn build(sources: Sources) -> Graph {
         {
             // Exclusion is explicit coverage information: it can hide consumers,
             // so an incomplete report must not become a successful zero-risk gate.
-            graph
-                .issues
-                .push(format!("{path}: excluded by revision .astriaignore"));
+            graph.issues.push(CoverageIssue::new(
+                "Excluded by configuration",
+                format!("{path}: excluded by revision .astriaignore"),
+            ));
             continue;
         }
         let file = Path::new(&path);
@@ -108,6 +119,10 @@ pub(super) fn build(sources: Sources) -> Graph {
             .unwrap_or("")
             .to_ascii_lowercase();
         let Some(cfg) = astria_extract::langs::get_language_for_extension(&ext) else {
+            graph.issues.push(CoverageIssue::new(
+                "Unsupported languages",
+                format!("{path}: no structural review parser"),
+            ));
             continue;
         };
         if matches!(
@@ -115,16 +130,21 @@ pub(super) fn build(sources: Sources) -> Graph {
             "vue" | "svelte" | "astro" | "vb" | "pas" | "dpr" | "dpk" | "inc"
         ) || !cfg.compiled_in
         {
-            graph.issues.push(format!(
-                "{path}: {} has no byte-based structural review parser",
-                cfg.name
+            graph.issues.push(CoverageIssue::new(
+                "Unsupported languages",
+                format!(
+                    "{path}: {} has no byte-based structural review parser",
+                    cfg.name
+                ),
             ));
             continue;
         }
         let spans = match astria_extract::declaration_spans(cfg, &bytes) {
             Ok(spans) => spans,
             Err(e) => {
-                graph.issues.push(format!("{path}: {e}"));
+                graph
+                    .issues
+                    .push(CoverageIssue::new("Parse failures", format!("{path}: {e}")));
                 continue;
             }
         };
@@ -147,10 +167,13 @@ pub(super) fn build(sources: Sources) -> Graph {
                                 // Multiple declarations on one physical line
                                 // need byte-range identity. Never assign a class
                                 // the shorter range of its same-line method.
-                                graph.issues.push(format!(
+                                let message = format!(
                                     "{path}:{line}: declaration span unavailable or ambiguous for {}",
                                     node.label
-                                ));
+                                );
+                                graph
+                                    .issues
+                                    .push(CoverageIssue::new("Unmapped declarations", message));
                             }
                         }
                     }
@@ -158,7 +181,9 @@ pub(super) fn build(sources: Sources) -> Graph {
                 graph.files_indexed += 1;
                 extractions.push(extraction);
             }
-            Err(e) => graph.issues.push(format!("{path}: {e}")),
+            Err(e) => graph
+                .issues
+                .push(CoverageIssue::new("Parse failures", format!("{path}: {e}"))),
         }
     }
     astria_extract::resolve_cross_file_references(&mut extractions);

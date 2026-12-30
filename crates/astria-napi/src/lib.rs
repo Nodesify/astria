@@ -846,6 +846,7 @@ pub struct AffectedResultJs {
     pub seed_label: String,
     pub total: i32,
     pub hits: Vec<AffectedHitJs>,
+    pub freshness: query_contract::GraphFreshnessJs,
 }
 
 // ---- napi-exposed functions ----
@@ -1596,18 +1597,23 @@ pub fn affected_node(
     depth: Option<u32>,
     relation: Option<String>,
 ) -> napi::Result<AffectedResultJs> {
-    let root_pb = PathBuf::from(&root);
-    // Report via_file hit paths relative to the project root.
-    let root_str = root_pb
-        .canonicalize()
-        .map(|p| astria_paths::normalize(&p))
-        .unwrap_or(root.clone());
+    let root_pb = PathBuf::from(&root).canonicalize()?;
+    let root_str = astria_paths::normalize(&root_pb);
     let db =
         pipeline::load_graph_db(&root_pb).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    // Read the impact paths and their source manifest from the same publication.
+    let transaction = db
+        .unchecked_transaction()
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let result =
         astria_analyze::affected::affected(&db, &node, depth.unwrap_or(2), relation.as_deref())
             .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let freshness = astria_detect::freshness::inspect(&db, &root_pb, true);
+    transaction
+        .commit()
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     Ok(AffectedResultJs {
+        freshness: freshness.into(),
         seed: result.seed,
         seed_label: result.seed_label,
         total: result.total as i32,

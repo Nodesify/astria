@@ -72,6 +72,8 @@ Undirected traversal can cross an edge backwards, but returned arrows always ret
 
 Truncated results report the next cursor value — re-run with `cursor` set to fetch the next slice of node and edge records. CLI and MCP use the same budgeted query text: `query_graph` returns it verbatim (`repo_map` and `shortest_path` append a short summary line after their text).
 
+Every local `query_graph` call checks current discovery and content hashes. Compare `elapsedMilliseconds` with `freshness.checkMilliseconds` for the same response. The local [usage report](./cli) separates first, repeated and post-edit scans. A client that knows the trigger may set `params._meta["io.nodesify.astria/trigger"]` on a tool call to `voluntary`, `required` or `automatic`. Missing or unrecognized labels count as `unknown`. Keep this metadata outside `arguments`.
+
 ### `repo_map`
 
 Aider-style repo map: files ranked by PageRank over the reference graph, with top symbols per file. One budgeted blob to orient on a codebase.
@@ -111,14 +113,18 @@ Shortest path between two nodes, with the relation of each hop.
 
 ### `affected`
 
-Blast radius: everything impacted by changing a node — reverse reachability over the impact relations (`calls`, `references`, `imports`, `imports_from`, `uses`, `depends_on`, `requires`, and `inherits` where a graph carries it). The `relation` argument accepts only these values. A file or class seed expands to every member nested under it, so callers of a method inside a class are reported too.
+Find indexed consumers by following incoming impact relations (`calls`, `references`, `imports`, `imports_from`, `uses`, `depends_on`, `requires`, and `inherits` where a graph carries it). The `relation` argument accepts only these values. A file or class seed expands to every member nested under it, so callers of a method inside a class are reported too.
+
+The response includes the requested depth, relation filter, seed, hit count and source freshness in text and `structuredContent`. A zero count covers only this scope. Runtime dependencies can be absent from the graph.
+
+For local graphs, `affected` and `repo_map` share recent source checks. A current check reports `checkMode: "current"`. If the graph generation matches a check less than 15 seconds old, the response gives `checkMode: "recent"`, `ageMilliseconds` and `lastCheck`. Current status is then `unknown`. Run `astria status` to verify. For a stale graph, run `astria update .` and repeat the query. Without a local source tree, `affected` reports an unavailable check.
 
 Every hop reports the evidence tier of the edge it was reached through: `RESOLVED` (a call expression extracted from source, name bound to exactly one definition — trustworthy), `EXTRACTED` (directly verified), or `INFERRED` (no source locus, or a name too common to bind — marked with a legend line; treat as weaker evidence when deciding what a change touches).
 
 | Argument | Type | Default | Notes |
 |---|---|---|---|
 | `node` | string | — | **required** |
-| `depth` | integer | `2` | |
+| `depth` | integer | `2` | 0–32 hops. Zero follows no edges. |
 | `relation` | string | — | Filter to one relation type |
 
 ### `god_nodes`

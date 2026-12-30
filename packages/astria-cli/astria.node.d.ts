@@ -171,7 +171,7 @@ export interface GraphFreshnessJs {
   status: string; added: number; modified: number; deleted: number; filesChecked: number;
   extractionOutdated: boolean; artifactsChecked: boolean; artifactsConsistent: boolean | null;
   graphGeneration: string | null; graphBuiltAt: string | null; staleExternalIndexes: string[];
-  checkMilliseconds: number; error: string | null;
+  checkMilliseconds: number; checkPhase?: 'first' | 'repeat' | 'afterEdit'; error: string | null;
 }
 export function graphFreshness(root: string): GraphFreshnessJs;
 
@@ -231,6 +231,7 @@ export interface AffectedResultJs {
   seedLabel: string;
   total: number;
   hits: Array<AffectedHitJs>;
+  freshness: GraphFreshnessJs;
 }
 
 export interface DiffResultJs {

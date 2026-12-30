@@ -37,10 +37,52 @@ pub struct GraphFreshness {
     pub graph_built_at: Option<String>,
     pub stale_external_indexes: Vec<String>,
     pub check_milliseconds: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_phase: Option<String>,
     pub error: Option<String>,
 }
 
 pub fn inspect(db: &Connection, root: &Path, artifacts: bool) -> GraphFreshness {
+    inspect_with_manifest(db, root, artifacts, None)
+}
+
+// With a fixed published manifest the paths and hashes of the differences
+// describe the source state. Sort them because discovery order can change.
+fn check_phase(
+    manifest: &super::PublishedManifest,
+    detected: &super::DetectResult,
+) -> Option<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut delta: Vec<_> = detected
+        .new
+        .iter()
+        .chain(&detected.changed)
+        .map(|entry| (&entry.path, Some(&entry.content_hash)))
+        .chain(detected.removed.iter().map(|entry| (&entry.path, None)))
+        .collect();
+    delta.sort_unstable();
+    let mut hasher = DefaultHasher::new();
+    delta.hash(&mut hasher);
+    let fingerprint = hasher.finish();
+    let mut previous = manifest.previous_delta.lock().ok()?;
+    Some(
+        match previous.replace(fingerprint) {
+            None => "first",
+            Some(last) if last == fingerprint => "repeat",
+            Some(_) => "afterEdit",
+        }
+        .into(),
+    )
+}
+
+/// Only the database side of the comparison can be reused between requests.
+/// Callers must supply the manifest owned by this exact SQLite generation.
+pub fn inspect_with_manifest(
+    db: &Connection,
+    root: &Path,
+    artifacts: bool,
+    manifest: Option<&super::PublishedManifest>,
+) -> GraphFreshness {
     let started = std::time::Instant::now();
     let meta = |key: &str| -> Option<String> {
         db.query_row("SELECT value FROM _meta WHERE key = ?1", [key], |r| {
@@ -59,8 +101,15 @@ pub fn inspect(db: &Connection, root: &Path, artifacts: bool) -> GraphFreshness 
             .unwrap_or_default(),
         ..Default::default()
     };
-    match super::detect(root, db) {
+    let detection = match manifest {
+        Some(snapshot) => snapshot
+            .entries(db)
+            .and_then(|entries| super::detect_against(root, entries)),
+        None => super::detect(root, db),
+    };
+    match detection {
         Ok(detected) => {
+            result.check_phase = manifest.and_then(|m| check_phase(m, &detected));
             result.added = detected.new.len();
             result.modified = detected.changed.len();
             result.deleted = detected.removed.len();

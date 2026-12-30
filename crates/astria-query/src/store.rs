@@ -43,6 +43,8 @@ pub(crate) struct LoadedGraph {
     /// Project root derived from the DB path (`root/.astria/db.sqlite`),
     /// used to shorten stored absolute paths in agent-facing output.
     pub(crate) root: Option<String>,
+    /// Lazy, immutable database rows. A new graph generation gets a new manifest.
+    pub(crate) manifest: astria_detect::PublishedManifest,
     /// Immutable lexical corpus index, built once for this generation.
     pub(crate) lexical: std::sync::OnceLock<LexicalIndex>,
     estimated_bytes: std::sync::OnceLock<usize>,
@@ -315,6 +317,7 @@ fn load_graph_uncached(db: &Connection, db_path: &str) -> astria_core::Result<Lo
         graph,
         id_to_idx,
         root,
+        manifest: astria_detect::PublishedManifest::default(),
         lexical: std::sync::OnceLock::new(),
         estimated_bytes: std::sync::OnceLock::new(),
     })

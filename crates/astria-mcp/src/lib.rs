@@ -56,7 +56,7 @@ fn tools() -> Value {
                 "description": "Follow edges only in their stored direction."},
             "detail": {"type": "string", "enum": ["all", "high"], "default": "all"}},
             "required": ["source", "target"]}},
-        {"name": "affected", "description": "Blast radius — run BEFORE changing a shared symbol. Reverse reachability over calls/imports/uses; each hop shows its evidence tier (RESOLVED = source-extracted call uniquely bound, INFERRED = no source locus, treat as weaker).",
+        {"name": "affected", "description": "Find indexed consumers within depth and relation limits. Check source freshness and evidence before editing. An empty result cannot rule out runtime callers.",
          "inputSchema": {"type": "object", "properties": {
             "node": {"type": "string"}, "depth": {"type": "integer", "default": 2},
             "relation": {"type": "string"}}, "required": ["node"]}},
@@ -227,6 +227,7 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                         .collect()
                 })
                 .unwrap_or_default();
+            let started = std::time::Instant::now();
             astria_query::query_graph_with_metadata(
                 db,
                 db_path,
@@ -241,6 +242,9 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 &seeds,
             )
             .map(|response| {
+                if let Some(value) = &response.freshness {
+                    freshness::remember(db_path, started, value);
+                }
                 json!({
                     "content": [{"type": "text", "text": response.text}],
                     "structuredContent": response, "isError": false
@@ -253,6 +257,10 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 .and_then(|v| v.as_u64())
                 .unwrap_or(DEFAULT_QUERY_BUDGET) as i64;
             let detail = str_arg(args, "detail");
+            let _snapshot = db
+                .is_autocommit()
+                .then(|| db.unchecked_transaction())
+                .transpose()?;
             astria_query::repo_map(db, db_path, budget, min_strength_for(&detail)).map(
                 |(text, files)| {
                     // repo_map is the first call in a session, so it is where
@@ -260,9 +268,7 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                     let freshness = freshness::for_db(db, db_path);
                     let mut out = String::new();
                     if let Some(value) = &freshness {
-                        if let Some(line) = freshness::warning(value) {
-                            out.push_str(&line);
-                        }
+                        out.push_str(&value.header());
                     }
                     out.push_str(&text);
                     out.push_str(&format!("\n\n({files} files shown)"));
@@ -271,7 +277,7 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                         "isError": false
                     });
                     if let Some(value) = freshness {
-                        result["structuredContent"] = json!({"freshness": value});
+                        result["structuredContent"] = json!({"freshness": value.json()});
                     }
                     result
                 },
@@ -369,6 +375,10 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
             let node = str_arg(args, "node").unwrap_or_default();
             let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(2) as u32;
             let relation = str_arg(args, "relation");
+            let _snapshot = db
+                .is_autocommit()
+                .then(|| db.unchecked_transaction())
+                .transpose()?;
             astria_analyze::affected::affected(db, &node, depth, relation.as_deref()).map(|r| {
                 // Stored paths are absolute; show them relative to the
                 // project root so lines stay short.
@@ -382,10 +392,15 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                         None => path.to_string(),
                     }
                 };
-                let mut out = format!(
-                    "Blast radius of {} ({}, {} hits):\n",
-                    r.seed_label, r.seed, r.total
-                );
+                let check = freshness::for_db(db, db_path);
+                let mut out = check.as_ref().map(|v| v.header()).unwrap_or_else(||
+                    "# source freshness: unknown (no local source check). Verify the current source.\n".into());
+                let scope = format!("within depth {depth} via {}", relation.as_deref().unwrap_or("all impact relations"));
+                if r.total == 0 {
+                    out.push_str(&format!("No indexed references found for \"{}\" {scope}. Runtime dependencies may be missing.\n", r.seed_label));
+                } else {
+                    out.push_str(&format!("Blast radius of {} ({}, {} hits {scope}):\n", r.seed_label, r.seed, r.total));
+                }
                 // Hops across INFERRED edges have no source locus (or a
                 // name too common to bind) — visibly weaker evidence than
                 // source-verified hops. RESOLVED hops (call extracted from
@@ -414,7 +429,17 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                         rel(&h.via_file)
                     ));
                 }
-                text_result(out)
+                let mut result = text_result(out);
+                result["structuredContent"] = json!({
+                    "seed": r.seed, "seedLabel": r.seed_label, "total": r.total,
+                    "depth": depth, "relation": relation,
+                    "freshness": check.map(|v| v.json()).unwrap_or_else(|| json!({"status": "unknown", "checkMode": "unavailable"})),
+                    "hits": r.hits.iter().map(|h| json!({
+                        "id": h.id, "label": h.label, "depth": h.depth, "relation": h.relation,
+                        "provenance": h.provenance, "viaFile": rel(&h.via_file)
+                    })).collect::<Vec<_>>()
+                });
+                result
             })
         }
         "god_nodes" => astria_analyze::analyze(db).map(|a| {
@@ -587,11 +612,7 @@ pub(crate) fn handle_message(db: &Connection, db_path: &str, msg: &Value) -> Opt
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             let started = std::time::Instant::now();
             let result = call_tool(db, db_path, name, &args);
-            let stale = result
-                .pointer("/structuredContent/freshness/status")
-                .and_then(Value::as_str)
-                .map(|status| status != "fresh");
-            usage::record(db_path, name, started.elapsed().as_millis(), stale);
+            usage::record_call(db_path, &params, started.elapsed().as_millis(), &result);
             return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
         other => {

@@ -5,11 +5,41 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::json;
+use serde_json::{json, Value};
+
+/// Persist only explicitly supplied attribution and numeric observations.
+/// Neither the client's metadata nor graph contents belong in the log.
+pub fn record_call(db_path: &str, params: &Value, elapsed_ms: u128, result: &Value) {
+    let tool = params["name"].as_str().unwrap_or_default();
+    let trigger = match params["_meta"]["io.nodesify.astria/trigger"].as_str() {
+        Some(value @ ("required" | "automatic" | "voluntary")) => value,
+        _ => "unknown",
+    };
+    let content = &result["structuredContent"];
+    let freshness = &content["freshness"];
+    let mut fields = json!({"trigger": trigger, "failed": result["isError"] == true});
+    match freshness["status"].as_str() {
+        Some("fresh") => fields["stale"] = json!(false),
+        Some("stale" | "incomplete") => fields["stale"] = json!(true),
+        _ => {}
+    }
+    if tool == "query_graph" {
+        if let (Some(phase), Some(elapsed), Some(check)) = (
+            freshness["checkPhase"].as_str(),
+            content["elapsedMilliseconds"].as_u64(),
+            freshness["checkMilliseconds"].as_u64(),
+        ) {
+            fields["phase"] = json!(phase);
+            fields["queryMs"] = json!(elapsed);
+            fields["checkMs"] = json!(check);
+        }
+    }
+    record(db_path, tool, elapsed_ms, fields);
+}
 
 /// Append one call to `<project>/.astria/usage.jsonl`. In-memory databases and
 /// unreadable directories are ignored: usage must never fail a tool call.
-pub fn record(db_path: &str, tool: &str, elapsed_ms: u128, stale: Option<bool>) {
+fn record(db_path: &str, tool: &str, elapsed_ms: u128, mut value: Value) {
     if db_path == ":memory:" {
         return;
     }
@@ -23,10 +53,9 @@ pub fn record(db_path: &str, tool: &str, elapsed_ms: u128, stale: Option<bool>) 
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or(0);
-    let mut value = json!({"ts": seconds, "tool": tool, "ms": elapsed_ms});
-    if let Some(stale) = stale {
-        value["stale"] = json!(stale);
-    }
+    value["ts"] = json!(seconds);
+    value["tool"] = json!(tool);
+    value["ms"] = json!(elapsed_ms);
     let file = directory.join("usage.jsonl");
     let Ok(mut handle) = std::fs::OpenOptions::new()
         .create(true)
@@ -49,8 +78,8 @@ mod tests {
         std::fs::create_dir_all(&graph).unwrap();
         let db_path = graph.join("db.sqlite").to_string_lossy().to_string();
 
-        record(&db_path, "query_graph", 12, Some(false));
-        record(&db_path, "repo_map", 8, None);
+        record(&db_path, "query_graph", 12, json!({"stale": false}));
+        record(&db_path, "repo_map", 8, json!({}));
 
         let text = std::fs::read_to_string(graph.join("usage.jsonl")).unwrap();
         let lines: Vec<&str> = text.lines().collect();
@@ -67,10 +96,10 @@ mod tests {
 
     #[test]
     fn ignores_memory_databases_and_foreign_paths() {
-        record(":memory:", "query_graph", 1, None);
+        record(":memory:", "query_graph", 1, json!({}));
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("db.sqlite");
-        record(&path.to_string_lossy(), "query_graph", 1, None);
+        record(&path.to_string_lossy(), "query_graph", 1, json!({}));
         let text = std::fs::read_to_string(directory.path().join("usage.jsonl"));
         assert!(text.is_err());
     }
