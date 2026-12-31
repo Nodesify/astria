@@ -6,7 +6,7 @@ import cli from '../packages/astria-cli/package.json' with { type: 'json' };
 
 const { name, version } = cli;
 const registry = 'https://registry.npmjs.org';
-const metadata = `${registry}/${name.replace('/', '%2F')}/${version}`;
+const metadata = `${registry}/${encodeURIComponent(name)}/${version}`;
 const url = `${registry}/${name}/-/astria-${version}.tgz`;
 const deadline = Date.now() + 12 * 60_000;
 
