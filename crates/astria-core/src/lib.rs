@@ -48,7 +48,8 @@ pub mod writer_lock;
 /// type argument, as the callee.
 /// v22: use the TSX grammar for TSX and resolve named receiver types
 /// through the project's own imports before looking up a global name.
-pub const EXTRACTION_HASH_VERSION: &str = "v22";
+/// v23: retain each call line within multi-line Rust expression macros.
+pub const EXTRACTION_HASH_VERSION: &str = "v23";
 
 /// Reads `ASTRIA_<name>`. Empty values count as unset. There is no legacy
 /// spelling fallback: pre-1.0 configurations rebuild with current names.

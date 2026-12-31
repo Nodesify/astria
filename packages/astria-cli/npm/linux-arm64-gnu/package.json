@@ -1,6 +1,6 @@
 {
   "name": "@nodesify/astria-linux-arm64-gnu",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "cpu": [
     "arm64"
   ],
@@ -8,7 +8,7 @@
   "files": [
     "astria.linux-arm64-gnu.node"
   ],
-  "description": "Turn any folder into a queryable knowledge graph",
+  "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
   "keywords": [
     "knowledge-graph",
     "code-analysis",

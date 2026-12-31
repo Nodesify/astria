@@ -73,6 +73,16 @@ pub struct EvidenceStep {
     pub line: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Relationship {
+    Current,
+    Previous,
+    BeforeOnly,
+    TargetRemoved,
+    CallerRemoved,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Consumer {
@@ -85,6 +95,8 @@ pub struct Consumer {
     pub depth: u32,
     pub evidence: String,
     pub still_present: bool,
+    pub relationship: Relationship,
+    pub direct_sites: Vec<EvidenceStep>,
     pub is_test: bool,
     pub owners: Vec<String>,
     pub owner_source: Option<String>,
@@ -107,6 +119,17 @@ impl CoverageIssue {
     }
 }
 
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewTimings {
+    pub git_ms: u64,
+    pub parse_bind_ms: u64,
+    pub traversal_ms: u64,
+    pub verification_ms: u64,
+    pub render_ms: u64,
+    pub total_ms: u64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewReport {
@@ -125,7 +148,12 @@ pub struct ReviewReport {
     pub declarations: Vec<ChangedDeclaration>,
     pub consumers: Vec<Consumer>,
     pub impacted: usize,
+    pub current_consumers: usize,
     pub direct_consumers: usize,
+    pub direct_callers: usize,
+    pub direct_importers: usize,
+    pub before_only_consumers: usize,
+    pub removed_target_consumers: usize,
     pub inferred_consumers: usize,
     pub test_consumers: usize,
     pub coverage_complete: bool,
@@ -136,9 +164,21 @@ pub struct ReviewReport {
     pub files_indexed_before: usize,
     pub files_indexed_after: usize,
     pub indexing_ms: u64,
+    pub timings: ReviewTimings,
+    pub text: String,
 }
 
-pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
+pub fn review(root: &Path, scope: &DiffScope, full: bool) -> Result<ReviewReport> {
+    let started = Instant::now();
+    let mut report = analyze(root, scope, full)?;
+    let rendering = Instant::now();
+    report.text = render(&report);
+    report.timings.render_ms = rendering.elapsed().as_millis() as u64;
+    report.timings.total_ms = started.elapsed().as_millis() as u64;
+    Ok(report)
+}
+
+fn analyze(root: &Path, scope: &DiffScope, full: bool) -> Result<ReviewReport> {
     let started = Instant::now();
     let provided_root = root.canonicalize()?;
     let root_output = snapshot::git(&provided_root, &["rev-parse", "--show-toplevel"])?;
@@ -181,7 +221,12 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             declarations: vec![],
             consumers: vec![],
             impacted: 0,
+            current_consumers: 0,
             direct_consumers: 0,
+            direct_callers: 0,
+            direct_importers: 0,
+            before_only_consumers: 0,
+            removed_target_consumers: 0,
             inferred_consumers: 0,
             test_consumers: 0,
             coverage_complete: true,
@@ -192,6 +237,11 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             files_indexed_before: 0,
             files_indexed_after: 0,
             indexing_ms: started.elapsed().as_millis() as u64,
+            timings: ReviewTimings {
+                git_ms: started.elapsed().as_millis() as u64,
+                ..Default::default()
+            },
+            text: String::new(),
         });
     }
     let before_sources = snapshot::load(&root, snapshot::Revision::Commit(&base))?;
@@ -206,7 +256,14 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
     };
     let after_sources = snapshot::load(&root, after_revision)?;
     let mut patches = snapshot::hunks(&root, scope, &base, &head, &changes)?;
+    let mut timings = ReviewTimings {
+        git_ms: started.elapsed().as_millis() as u64,
+        ..Default::default()
+    };
+    let parsing = Instant::now();
     let (mut before, mut after) = impact::build_pair(before_sources, after_sources);
+    timings.parse_bind_ms = parsing.elapsed().as_millis() as u64;
+    let traversal = Instant::now();
     let old: BTreeSet<_> = std::mem::take(&mut before.issues).into_iter().collect();
     let new: BTreeSet<_> = std::mem::take(&mut after.issues).into_iter().collect();
     let baseline_issues: Vec<_> = old.intersection(&new).cloned().collect();
@@ -295,10 +352,36 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             }
         }
     }
+    // Pure insertions and deletions have hunks on only one side. Inspect
+    // the matching declaration on both sides before classifying a lost edge.
+    old_seeds.extend(
+        new_seeds
+            .iter()
+            .filter(|id| before.nodes.contains_key(*id))
+            .cloned(),
+    );
+    new_seeds.extend(
+        old_seeds
+            .iter()
+            .filter(|id| after.nodes.contains_key(*id))
+            .cloned(),
+    );
     issues.extend(before.unresolved_calls(&old_seeds, "before"));
     issues.extend(after.unresolved_calls(&new_seeds, "after"));
-    let mut consumers = before.consumers(&old_seeds, "before", &after);
-    consumers.extend(after.consumers(&new_seeds, "after", &after));
+    let mut consumers = before.consumers(&old_seeds, "before", &after, full);
+    let current = after.consumers(&new_seeds, "after", &after, full);
+    let pairs: BTreeSet<_> = current
+        .iter()
+        .map(|c| (&c.id, &c.changed_id, c.depth == 1))
+        .collect();
+    for c in &mut consumers {
+        if c.relationship == Relationship::BeforeOnly
+            && pairs.contains(&(&c.id, &c.changed_id, c.depth == 1))
+        {
+            c.relationship = Relationship::Previous;
+        }
+    }
+    consumers.extend(current);
     consumers.sort_by(|a, b| {
         a.depth
             .cmp(&b.depth)
@@ -313,6 +396,8 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             .then_with(|| a.line.cmp(&b.line))
             .then_with(|| a.snapshot.cmp(&b.snapshot))
     });
+    timings.traversal_ms = traversal.elapsed().as_millis() as u64;
+    let verification = Instant::now();
     let mut unstable = false;
     // Certify the paths as well as their source contents.
     if !matches!(scope, DiffScope::Range { .. }) {
@@ -342,6 +427,7 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             }
         }
     }
+    timings.verification_ms = verification.elapsed().as_millis() as u64;
     issues.sort();
     issues.dedup();
     let unique_count = |predicate: &dyn Fn(&Consumer) -> bool| {
@@ -353,9 +439,23 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             .len()
     };
     let impacted = unique_count(&|_| true);
-    let direct = unique_count(&|c| c.depth == 1);
-    let inferred = unique_count(&|c| c.evidence == "INFERRED");
-    let tests = unique_count(&|c| c.is_test);
+    let current = unique_count(&|c| c.relationship == Relationship::Current);
+    let direct = unique_count(&|c| c.relationship == Relationship::Current && c.depth == 1);
+    let callers = unique_count(&|c| {
+        c.relationship == Relationship::Current
+            && c.direct_sites.iter().any(|site| site.relation == "calls")
+    });
+    let importers = unique_count(&|c| {
+        c.relationship == Relationship::Current
+            && c.direct_sites
+                .iter()
+                .any(|site| matches!(site.relation.as_str(), "imports" | "imports_from"))
+    });
+    let before_only = unique_count(&|c| c.relationship == Relationship::BeforeOnly);
+    let removed_targets = unique_count(&|c| c.relationship == Relationship::TargetRemoved);
+    let inferred =
+        unique_count(&|c| c.relationship == Relationship::Current && c.evidence == "INFERRED");
+    let tests = unique_count(&|c| c.relationship == Relationship::Current && c.is_test);
     let complete = issues.is_empty() && baseline_issues.is_empty();
     let status = if unstable || declarations.is_empty() {
         ReviewStatus::Unavailable
@@ -396,7 +496,12 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
         declarations,
         consumers,
         impacted,
+        current_consumers: current,
         direct_consumers: direct,
+        direct_callers: callers,
+        direct_importers: importers,
+        before_only_consumers: before_only,
+        removed_target_consumers: removed_targets,
         inferred_consumers: inferred,
         test_consumers: tests,
         coverage_complete: status == ReviewStatus::Complete,
@@ -406,6 +511,8 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
         unresolved_after: after.unresolved_edges,
         files_indexed_before: before.files_indexed,
         files_indexed_after: after.files_indexed,
-        indexing_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+        indexing_ms: started.elapsed().as_millis() as u64,
+        timings,
+        text: String::new(),
     })
 }

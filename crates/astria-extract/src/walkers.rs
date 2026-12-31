@@ -168,6 +168,7 @@ pub(crate) struct ExtractionState<'a> {
     pub file_id: String,
     pub file_path: PathBuf,
     pub nodes: Vec<ExtractedNode>,
+    review_spans: Option<&'a mut HashMap<String, crate::review::Span>>,
     pub edges: Vec<ExtractedEdge>,
     pub current_class_id: Option<String>,
     /// Display label of the enclosing class, for scope-qualified closure
@@ -487,17 +488,18 @@ fn rust_macro_token_calls(state: &mut ExtractionState, caller: &str, node: &Node
     let Some(tree) = MACRO_PARSER.with_borrow_mut(|parser| parser.parse(inner, None)) else {
         return;
     };
-    let line = Some(node.start_position().row as u32 + 1);
+    let first_line = tokens.start_position().row as u32 + 1;
     // Walk the re-parsed snippet independently: its nodes are not tied to
     // the file's source buffer, so the generic walker cannot see them.
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen = HashSet::new();
     let mut stack = vec![tree.root_node()];
     while let Some(current) = stack.pop() {
         if current.kind() == "call_expression" {
             if let Some(name) = extract_callee_name(&current, inner.as_bytes()) {
                 if !is_language_builtin(&name, state.cfg.name) {
                     let callee_id = call_target(state, caller, &name);
-                    if seen.insert(callee_id.clone()) {
+                    let line = Some(first_line + current.start_position().row as u32);
+                    if seen.insert((callee_id.clone(), line)) {
                         state.edges.push(ExtractedEdge {
                             source: caller.to_string(),
                             target: callee_id,
@@ -524,6 +526,29 @@ fn rust_macro_token_calls(_state: &mut ExtractionState, _caller: &str, _node: &N
 pub(crate) fn walk_structural<'a>(state: &mut ExtractionState<'a>, node: &Node<'a>) {
     let kind = node.kind();
     coverage_type_reference(state, node);
+    // Go interface nodes are added later by go_infer. Capture their syntax
+    // here while we still have the tree, including grouped type declarations.
+    if state.cfg.name == "Go" && matches!(kind, "type_spec" | "method_elem" | "method_spec") {
+        if let Some(spans) = &mut state.review_spans {
+            let name = |n: Node<'_>| {
+                n.child_by_field_name("name")
+                    .map(|v| node_text(&v, state.source))
+            };
+            if let Some(member) = name(*node) {
+                let id = if kind == "type_spec" {
+                    Some(make_node_id(&[&state.file_id, member]))
+                } else {
+                    node.parent()
+                        .and_then(|n| n.parent())
+                        .and_then(name)
+                        .map(|owner| make_node_id(&[&state.file_id, owner, member]))
+                };
+                if let Some(id) = id {
+                    spans.insert(id, crate::review::Span::of(node));
+                }
+            }
+        }
+    }
 
     if let Some((name, node_type)) = coverage_declaration(node, state.cfg.name) {
         let name = node_text(&name, state.source);
@@ -534,15 +559,18 @@ pub(crate) fn walk_structural<'a>(state: &mut ExtractionState<'a>, node: &Node<'
             .clone();
         let id = make_node_id(&[&parent, name]);
         let line = Some(node.start_position().row as u32 + 1);
-        state.nodes.push(ExtractedNode {
-            id: id.clone(),
-            label: name.to_string(),
-            source_file: state.file_path.clone(),
-            source_line: line,
-            docstring: item_docstring(state, node),
-            signature: node_signature(node, state.source, state.cfg),
-            node_type: node_type.to_string(),
-        });
+        state.declare(
+            node,
+            ExtractedNode {
+                id: id.clone(),
+                label: name.to_string(),
+                source_file: state.file_path.clone(),
+                source_line: line,
+                docstring: item_docstring(state, node),
+                signature: node_signature(node, state.source, state.cfg),
+                node_type: node_type.to_string(),
+            },
+        );
         state.edges.push(ExtractedEdge {
             source: parent,
             target: id.clone(),
@@ -683,15 +711,18 @@ pub(crate) fn walk_structural<'a>(state: &mut ExtractionState<'a>, node: &Node<'
                 let docstring = item_docstring(state, node);
 
                 if !scope_only {
-                    state.nodes.push(ExtractedNode {
-                        id: class_id.clone(),
-                        label: name.clone(),
-                        source_file: state.file_path.clone(),
-                        source_line: Some(node.start_position().row as u32 + 1),
-                        docstring,
-                        signature: node_signature(node, state.source, state.cfg),
-                        node_type: "class".to_string(),
-                    });
+                    state.declare(
+                        node,
+                        ExtractedNode {
+                            id: class_id.clone(),
+                            label: name.clone(),
+                            source_file: state.file_path.clone(),
+                            source_line: Some(node.start_position().row as u32 + 1),
+                            docstring,
+                            signature: node_signature(node, state.source, state.cfg),
+                            node_type: "class".to_string(),
+                        },
+                    );
 
                     state.edges.push(ExtractedEdge {
                         source: parent_id,
@@ -731,15 +762,18 @@ pub(crate) fn walk_structural<'a>(state: &mut ExtractionState<'a>, node: &Node<'
             .unwrap_or_else(|| state.file_id.clone());
         let func_id = make_node_id(&[&parent_id, &name]);
 
-        state.nodes.push(ExtractedNode {
-            id: func_id.clone(),
-            label: format!("{}()", name),
-            source_file: state.file_path.clone(),
-            source_line: Some(node.start_position().row as u32 + 1),
-            docstring: extract_docstring(node, state.source, state.cfg),
-            signature: node_signature(node, state.source, state.cfg),
-            node_type: "function".to_string(),
-        });
+        state.declare(
+            node,
+            ExtractedNode {
+                id: func_id.clone(),
+                label: format!("{}()", name),
+                source_file: state.file_path.clone(),
+                source_line: Some(node.start_position().row as u32 + 1),
+                docstring: extract_docstring(node, state.source, state.cfg),
+                signature: node_signature(node, state.source, state.cfg),
+                node_type: "function".to_string(),
+            },
+        );
 
         state.edges.push(ExtractedEdge {
             source: parent_id,
@@ -782,15 +816,18 @@ pub(crate) fn walk_structural<'a>(state: &mut ExtractionState<'a>, node: &Node<'
                     .unwrap_or_else(|| state.file_id.clone());
                 let const_id = make_node_id(&[&parent_id, &name]);
 
-                state.nodes.push(ExtractedNode {
-                    id: const_id.clone(),
-                    label: name.clone(),
-                    source_file: state.file_path.clone(),
-                    source_line: Some(node.start_position().row as u32 + 1),
-                    docstring: docstring.clone(),
-                    signature: const_signature(node, state.source),
-                    node_type: "constant".to_string(),
-                });
+                state.declare(
+                    node,
+                    ExtractedNode {
+                        id: const_id.clone(),
+                        label: name.clone(),
+                        source_file: state.file_path.clone(),
+                        source_line: Some(node.start_position().row as u32 + 1),
+                        docstring: docstring.clone(),
+                        signature: const_signature(node, state.source),
+                        node_type: "constant".to_string(),
+                    },
+                );
 
                 state.edges.push(ExtractedEdge {
                     source: parent_id,
@@ -863,32 +900,35 @@ pub(crate) fn walk_structural<'a>(state: &mut ExtractionState<'a>, node: &Node<'
                 let parent_id = state
                     .lexical_scopes
                     .last()
-                    .map(String::as_str)
-                    .or(state.current_class_id.as_deref())
-                    .unwrap_or(&state.file_id);
-                let func_id = make_node_id(&[parent_id, &name]);
+                    .or(state.current_class_id.as_ref())
+                    .unwrap_or(&state.file_id)
+                    .clone();
+                let func_id = make_node_id(&[&parent_id, &name]);
 
                 let docstring = item_docstring(state, node);
 
-                state.nodes.push(ExtractedNode {
-                    id: func_id.clone(),
-                    label: func_label,
-                    source_file: state.file_path.clone(),
-                    source_line: Some(node.start_position().row as u32 + 1),
-                    docstring,
-                    signature: node_signature(node, state.source, state.cfg),
-                    node_type: if state.cfg.name == "Rust"
-                        && is_rust_test_function(*node, state.source)
-                    {
-                        "test"
-                    } else {
-                        "function"
-                    }
-                    .to_string(),
-                });
+                state.declare(
+                    node,
+                    ExtractedNode {
+                        id: func_id.clone(),
+                        label: func_label,
+                        source_file: state.file_path.clone(),
+                        source_line: Some(node.start_position().row as u32 + 1),
+                        docstring,
+                        signature: node_signature(node, state.source, state.cfg),
+                        node_type: if state.cfg.name == "Rust"
+                            && is_rust_test_function(*node, state.source)
+                        {
+                            "test"
+                        } else {
+                            "function"
+                        }
+                        .to_string(),
+                    },
+                );
 
                 state.edges.push(ExtractedEdge {
-                    source: parent_id.to_string(),
+                    source: parent_id,
                     target: func_id.clone(),
                     relation: "contains".to_string(),
                     confidence: "EXTRACTED".to_string(),
@@ -1529,32 +1569,18 @@ fn find_rationale_tag(line: &str, comment_prefix: &str) -> Option<&'static str> 
 // Single-file extraction
 // ---------------------------------------------------------------------------
 
-pub(crate) fn declaration_spans(cfg: &LanguageConfig, root: Node<'_>) -> Vec<(u32, u32)> {
-    let mut spans = Vec::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        if cfg.function_types.contains(&node.kind())
-            || cfg.class_types.contains(&node.kind())
-            || cfg.closure_types.contains(&node.kind())
-            || matches!(node.kind(), "const_item" | "static_item")
-            || (cfg.name == "Go"
-                && (node.kind() == "method_elem"
-                    || (node.kind() == "type_spec"
-                        && node.parent().is_some_and(|parent| {
-                            parent.start_position().row != node.start_position().row
-                        }))))
-        {
-            let end = node.end_position();
-            spans.push((
-                node.start_position().row as u32 + 1,
-                end.row as u32 + u32::from(end.column != 0),
-            ));
+impl ExtractionState<'_> {
+    /// Key ranges by the emitted ID, including scoped anonymous functions.
+    /// Only in-memory change reviews need the extra coordinates.
+    pub(crate) fn declare(&mut self, syntax: &Node<'_>, symbol: ExtractedNode) {
+        if let Some(spans) = &mut self.review_spans {
+            // Keep the same first declaration as the cfg-twin deduplication.
+            spans
+                .entry(symbol.id.clone())
+                .or_insert_with(|| crate::review::Span::of(syntax));
         }
-        let mut cursor = node.walk();
-        pending.extend(node.children(&mut cursor));
+        self.nodes.push(symbol);
     }
-    spans.sort_unstable();
-    spans
 }
 
 pub(crate) fn extract_single(
@@ -1584,7 +1610,14 @@ pub fn extract_source(
         ));
     }
     let tree = parse_source(path, cfg, source)?;
-    Ok(extract_tree(path, cfg, naming, source, tree.root_node()))
+    Ok(extract_tree(
+        path,
+        cfg,
+        naming,
+        source,
+        tree.root_node(),
+        None,
+    ))
 }
 
 pub(crate) fn parse_source(
@@ -1623,12 +1656,14 @@ pub(crate) fn extract_tree(
     naming: &Path,
     source: &[u8],
     root: Node<'_>,
+    review_spans: Option<&mut HashMap<String, crate::review::Span>>,
 ) -> Extraction {
     let fid = file_stem(naming);
     let file_id = make_node_id(&[&fid]);
 
     let mut state = ExtractionState {
         cfg,
+        review_spans,
         source,
         file_id,
         file_path: path.to_path_buf(),

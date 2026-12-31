@@ -70,10 +70,11 @@ export function doctorCommand(opts: { graph: string; scope: string; json?: boole
     if (!fs.existsSync(path.join(opts.graph, '.astria', 'db.sqlite'))) { add('graph', 'warning', 'No graph; run astria setup or astria run . --backend none'); return; }
     const info = graphBuildInfo(path.resolve(opts.graph));
     const freshness = graphFreshness(path.resolve(opts.graph));
-    const outdated = info.extractionHashVersion !== info.currentExtractionHashVersion;
     const problems: string[] = [];
-    if (outdated) problems.push('extraction rules changed, run astria update .');
-    if (freshness.status !== 'fresh') problems.push(`source ${freshness.status} (${freshness.added} added, ${freshness.modified} modified, ${freshness.deleted} deleted), run astria update .`);
+    if (freshness.versionWarning) problems.push(freshness.versionWarning);
+    else if (freshness.status !== 'fresh') problems.push(freshness.sourceChangesKnown
+      ? `source ${freshness.status} (${freshness.added} added, ${freshness.modified} modified, ${freshness.deleted} deleted), run astria update .`
+      : `source status unknown. ${freshness.error ?? 'Check astria status.'}`);
     add('graph', problems.length ? 'warning' : 'ok', problems.length ? problems.join('; ') : `Graph built by Astria ${info.astriaVersion ?? 'unknown'} and matches the working tree`);
     if (info.staleExternalIndexes.length) add('external indexes', 'warning', `Reimport: ${info.staleExternalIndexes.join(', ')}`);
   });

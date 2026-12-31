@@ -1,4 +1,5 @@
 import { refreshState } from './refresh';
+import { VERSION } from '../version';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { graphStats, graphBuildInfo, graphFreshness, scipList } from '../native';
@@ -28,12 +29,13 @@ export async function statusCommand(opts: { graph: string; json?: boolean }) {
     const commitStatus = !build.currentHead ? 'unavailable' : !build.recordedHead ? 'unverified'
       : build.recordedHead === build.currentHead ? 'current' : 'different';
     const recommendations: string[] = [];
-    if (commitStatus === 'different' || commitStatus === 'unverified') {
+    if (freshness.versionWarning) recommendations.push(freshness.versionWarning);
+    if (!freshness.versionWarning && (commitStatus === 'different' || commitStatus === 'unverified')) {
       recommendations.push('Run `astria update .` on a clean HEAD before staging changes to verify the Git baseline.');
     }
-    if (stats.nodeCount === 0 || freshness.status !== 'fresh') recommendations.push('Run astria update with this project path to refresh structural evidence.');
+    if (!freshness.versionWarning && (stats.nodeCount === 0 || freshness.status !== 'fresh')) recommendations.push('Run astria update with this project path to refresh structural evidence.');
     if (freshness.staleExternalIndexes.length) recommendations.push('Regenerate each stale compiler index from current source, then run astria add --scip <index-file> with this project as --graph. Structural update does not regenerate compiler indexes.');
-    if (compilerIndexes.some((index) => index.stale > 0)) recommendations.push('Index the changed files again with `astria scip .`, then run `astria update .` so their calls bind to definitions again.');
+    if (!freshness.versionWarning && compilerIndexes.some((index) => index.stale > 0)) recommendations.push('Index the changed files again with `astria scip .`, then run `astria update .` so their calls bind to definitions again.');
     const result = {
       ...freshness, refresh, commitStatus,
       currentHead: build.currentHead ?? null,
@@ -46,6 +48,7 @@ export async function statusCommand(opts: { graph: string; json?: boolean }) {
       nodes: stats.nodeCount, edges: stats.edgeCount, communities: stats.communityCount, files: stats.fileCount,
       builtAt: freshness.graphBuiltAt,
       astriaVersion: build.astriaVersion,
+      runningAstriaVersion: VERSION,
       extractionHashVersion: build.extractionHashVersion,
       currentExtractionHashVersion: build.currentExtractionHashVersion,
     };
@@ -53,10 +56,13 @@ export async function statusCommand(opts: { graph: string; json?: boolean }) {
     else {
       console.log(`Status: ${result.status} (refresh: ${refresh})`);
       console.log(`Git baseline: ${commitStatus} (graph ${build.recordedHead?.slice(0, 12) ?? 'unknown'}, HEAD ${build.currentHead?.slice(0, 12) ?? 'unknown'})`);
-      console.log(`Source changes: ${freshness.added} added, ${freshness.modified} modified, ${freshness.deleted} deleted`);
+      console.log(`CLI: ${VERSION} (rules ${freshness.currentExtractionHashVersion}). Index: ${build.astriaVersion ?? 'unknown'} (rules ${freshness.extractionHashVersion ?? 'unknown'}).`);
+      console.log(freshness.sourceChangesKnown
+        ? `Source changes: ${freshness.added} added, ${freshness.modified} modified, ${freshness.deleted} deleted`
+        : 'Source changes: unknown');
       console.log(`Graph age: ${ageMinutes === null ? 'unknown' : `${Math.round(ageMinutes)} min`}`);
       console.log(`Nodes: ${stats.nodeCount}; edges: ${stats.edgeCount}; communities: ${stats.communityCount}; files: ${stats.fileCount}`);
-      console.log(`Artifacts: ${freshness.artifactsConsistent ? 'consistent' : 'incomplete or mismatched'}`);
+      console.log(`Artifacts: ${!freshness.artifactsChecked ? 'not checked' : freshness.artifactsConsistent ? 'consistent' : 'incomplete or mismatched'}`);
       console.log(`Source check: ${freshness.filesChecked} files, ${freshness.checkMilliseconds} ms (manifest ${freshness.manifestMilliseconds}, discovery ${freshness.discoveryMilliseconds}, read and hash ${freshness.readHashMilliseconds}, artifacts ${freshness.artifactMilliseconds} ms)`);
       if (compilerIndexes.length) {
         console.log(`Compiler indexes: ${compilerIndexes.length} registered`);
@@ -68,7 +74,6 @@ export async function statusCommand(opts: { graph: string; json?: boolean }) {
         }
       }
       if (compilerIndexesError) console.log(`Compiler indexes unavailable: ${compilerIndexesError}`);
-      if (freshness.extractionOutdated) console.log('Extraction rules changed; run `astria update .`');
       if (freshness.staleExternalIndexes.length) console.log(`Compiler indexes need reimport: ${freshness.staleExternalIndexes.join(', ')}`);
       if (freshness.error) console.log(`Freshness unavailable: ${freshness.error}`);
       for (const recommendation of recommendations) console.log(`Recommendation: ${recommendation}`);

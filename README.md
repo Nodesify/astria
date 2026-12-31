@@ -39,7 +39,9 @@ astria risk --staged
 ```
 
 This compares both snapshots in memory without installing hooks or writing a
-persistent graph. Open the reported call sites and related tests. Partial
+persistent graph. The summary highlights up to five direct references and
+points to a related test when available. Use `astria risk --staged --json`
+for all direct locations, historical evidence and indirect paths. Partial
 reviews list known gaps and leave the score unset. Use `--strict` for CI
 to fail on partial or unavailable coverage. See the
 [worked change review](packages/astria-cli/README.md#review-a-real-change).
@@ -73,7 +75,7 @@ astria update .                              # refresh after editing
 
 Use node IDs returned by the graph. Confirm important results against the linked source: name-derived call/import bindings are `RESOLVED`, and ambiguous targets remain `INFERRED`. `--detail high` restricts traversal to `EXTRACTED`/`DECLARED` facts. `affected` reports graph reachability; it cannot prove runtime behavior.
 
-Exclude files with `.astriaignore` (gitignore syntax). Graphs and reports live under `.astria/`; read `graph_report.md` for orientation. Unchanged source reuses extraction caches, while updates reconcile references across the current corpus. After upgrading, run `astria update .` to refresh cached extraction for qualified call targets.
+Exclude files with `.astriaignore` (gitignore syntax). Graphs and reports live under `.astria/`; read `graph_report.md` for orientation. Unchanged source reuses extraction caches, while updates reconcile references across the current corpus. After upgrading, align the CLI, MCP server and Git hooks before running `astria update .`. Check `astria status` for the running and indexed rule versions.
 
 ## Guides and evidence
 

@@ -52,8 +52,9 @@ export interface DiagnoseReportJs {
 }
 
 export interface RiskReportJs {
-  reportJson: string;
-  text: string;
+  output: string;
+  coverageComplete: boolean;
+  unavailable: boolean;
 }
 
 export interface SvgCountsJs {
@@ -170,6 +171,8 @@ export interface QueryEdgeJs {
 }
 export interface GraphFreshnessJs {
   status: string; added: number; modified: number; deleted: number; filesChecked: number;
+  extractionHashVersion?: string; currentExtractionHashVersion: string;
+  sourceChangesKnown: boolean; versionWarning?: string;
   extractionOutdated: boolean; artifactsChecked: boolean; artifactsConsistent: boolean | null;
   graphGeneration: string | null; graphBuiltAt: string | null; staleExternalIndexes: string[];
   manifestMilliseconds: number; discoveryMilliseconds: number; readHashMilliseconds: number; artifactMilliseconds: number;
@@ -226,12 +229,14 @@ export interface AffectedHitJs {
   relation: string;
   provenance: string;
   viaFile: string;
+  viaLines: number[];
 }
 
 export interface AffectedResultJs {
   seed: string;
   seedLabel: string;
   seedFile: string;
+  seedDefined: boolean;
   seedLine?: number;
   total: number;
   hits: Array<AffectedHitJs>;
@@ -360,9 +365,10 @@ export interface McpHttpOptionsJs {
 export function diagnoseGraph(root: string): DiagnoseReportJs;
 export function riskReport(
   root: string,
-  staged?: boolean | null,
-  base?: string | null,
-  head?: string | null,
+  staged: boolean,
+  base: string | undefined,
+  head: string | undefined,
+  format: 'text' | 'summary' | 'json',
 ): RiskReportJs;
 export function exportSvgCmd(root: string, outPath: string): SvgCountsJs;
 export function neo4jPushCmd(

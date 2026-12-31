@@ -456,7 +456,12 @@ pub(super) fn changes(
     Ok(changed)
 }
 
-type LineRanges = Vec<(u32, u32)>;
+pub(super) struct Hunk {
+    pub first: u32,
+    pub last: u32,
+    pub columns: Option<(usize, usize)>,
+}
+type LineRanges = Vec<Hunk>;
 pub(super) type Hunks = (LineRanges, LineRanges);
 
 /// Git puts all NUL-delimited raw names before the patches, in patch order.
@@ -512,7 +517,8 @@ pub(super) fn hunks(
     let pattern = regex::bytes::Regex::new(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
         .map_err(|err| AstriaError::Graph(err.to_string()))?;
     let mut current = None;
-    for line in output[split + 2..].split(|b| *b == b'\n') {
+    let mut lines = output[split + 2..].split(|b| *b == b'\n');
+    while let Some(line) = lines.next() {
         if line.starts_with(b"diff --git ") {
             let name = names.next().ok_or_else(malformed)?;
             current = Some(ranges.entry(name.to_owned()).or_default());
@@ -523,7 +529,7 @@ pub(super) fn hunks(
         }
         let (old, new) = current.as_deref_mut().ok_or_else(malformed)?;
         let captures = pattern.captures(line).ok_or_else(malformed)?;
-        for (out, start, count) in [(old, 1, 2), (new, 3, 4)] {
+        let range = |start: usize, count: usize| -> Result<Option<Hunk>> {
             let first = utf8(&captures[start])?
                 .parse::<u32>()
                 .map_err(|_| malformed())?;
@@ -533,10 +539,36 @@ pub(super) fn hunks(
                     .map_err(|_| malformed())?,
                 None => 1,
             };
-            if len > 0 {
-                out.push((first, first.saturating_add(len - 1)));
+            Ok((len > 0).then(|| Hunk {
+                first,
+                last: first.saturating_add(len - 1),
+                columns: None,
+            }))
+        };
+        let mut removed = range(1, 2)?;
+        let mut added = range(3, 4)?;
+        // A line may contain several independent declarations. Narrow a
+        // one-line replacement to the edited bytes on each side of the diff.
+        if let (Some(a), Some(b)) = (&mut removed, &mut added) {
+            if a.first == a.last && b.first == b.last {
+                let mut patch = lines.clone().filter(|line| !line.starts_with(b"\\"));
+                if let (Some([b'-', left @ ..]), Some([b'+', right @ ..])) =
+                    (patch.next(), patch.next())
+                {
+                    let prefix = left.iter().zip(right).take_while(|(x, y)| x == y).count();
+                    let suffix = left[prefix..]
+                        .iter()
+                        .rev()
+                        .zip(right[prefix..].iter().rev())
+                        .take_while(|(x, y)| x == y)
+                        .count();
+                    a.columns = Some((prefix, left.len() - suffix));
+                    b.columns = Some((prefix, right.len() - suffix));
+                }
             }
         }
+        old.extend(removed);
+        new.extend(added);
     }
     if names.next().is_some()
         || changes.iter().any(|c| {

@@ -29,9 +29,9 @@ astria risk --staged
 
 Astria compares `HEAD` with the Git index in memory. It leaves your working tree and any saved graph untouched. Use `astria risk` to include unstaged changes and untracked files.
 
-1. Find the changed declaration in the report.
-2. Open each direct caller at its file and line. Check how it uses the changed code.
-3. Follow indirect paths and inspect related tests. Check the reported gaps before drawing a conclusion.
+1. Check the coverage summary and the changed symbols.
+2. Open the suggested files at the reported lines. A caller can use the same function in several branches.
+3. Use `astria risk --staged --json` to inspect all direct sites, indirect paths and related tests. Check coverage gaps before drawing a conclusion.
 
 ## Read a review
 
@@ -63,7 +63,7 @@ In a clone of [Astria](https://github.com/Nodesify/astria) with both commits ava
 astria risk --base 69ff55f --head 8e1b8af
 ```
 
-The fix changed [`extract_callee_name`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L1386-L1397) so that `from_str::<Meta>(text)` resolves to the function `from_str`. These three call sites illustrate how to read the results.
+The fix changed [`extract_callee_name`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L1386-L1397) so that `from_str::<Meta>(text)` resolves to the function `from_str`. The summary highlights two direct calls. Add `--json` to inspect the indirect path as well.
 
 - **Direct caller** [`rust_macro_token_calls`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L497) — The macro handler also calls the changed helper.
 - **Direct caller** [`walk_calls`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L1188-L1195) — The helper handles ordinary Rust calls.

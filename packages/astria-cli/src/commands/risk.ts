@@ -1,14 +1,10 @@
-import { changeReview, ReviewOptions } from './change-review';
+import { nativeReview, ReviewOptions } from './change-review';
 
 export async function riskCommand(opts: ReviewOptions & { json?: boolean; strict?: boolean }) {
   try {
-    const report = changeReview(opts);
-    if (opts.json) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(report.text);
-    }
-    if (report.status === 'unavailable' || (opts.strict && !report.coverageComplete)) process.exitCode = 1;
+    const report = nativeReview(opts, opts.json ? 'json' : 'text');
+    console.log(report.output);
+    if (report.unavailable || (opts.strict && !report.coverageComplete)) process.exitCode = 1;
   } catch (e: any) {
     const error = e.message || String(e);
     if (opts.json) {

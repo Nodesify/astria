@@ -96,11 +96,11 @@ pub fn language_for_extension(ext: &str) -> Option<&'static str> {
     astria_core::languages::for_extension(ext).map(|language| language.name)
 }
 
-fn hash_bytes(bytes: &[u8]) -> String {
+fn hash_bytes(bytes: &[u8], version: &str) -> String {
     let mut hasher = Sha256::new();
     // Versioned with the extraction scheme tag so scheme changes turn every
     // file "changed" once and force a clean full rebuild on upgrade.
-    hasher.update(astria_core::EXTRACTION_HASH_VERSION.as_bytes());
+    hasher.update(version.as_bytes());
     hasher.update([0u8]);
     hasher.update(bytes);
     format!("{:x}", hasher.finalize())
@@ -144,12 +144,17 @@ impl PublishedManifest {
 }
 
 pub fn detect(root: &Path, db: &Connection) -> astria_core::Result<DetectResult> {
-    detect_against(root, PublishedManifest::default().entries(db)?)
+    detect_against(
+        root,
+        PublishedManifest::default().entries(db)?,
+        astria_core::EXTRACTION_HASH_VERSION,
+    )
 }
 
 fn detect_against(
     root: &Path,
     manifest: &BTreeMap<String, FileEntry>,
+    version: &str,
 ) -> astria_core::Result<DetectResult> {
     let mut new_files = Vec::new();
     let mut changed_files = Vec::new();
@@ -214,12 +219,12 @@ fn detect_against(
         .min(4)
         .min(paths.len().div_ceil(32));
     let batches = if workers <= 1 {
-        vec![read_files(root, &paths)?]
+        vec![read_files(root, &paths, version)?]
     } else {
         std::thread::scope(|scope| {
             let handles: Vec<_> = paths
                 .chunks(paths.len().div_ceil(workers))
-                .map(|chunk| scope.spawn(move || read_files(root, chunk)))
+                .map(|chunk| scope.spawn(move || read_files(root, chunk, version)))
                 .collect();
             handles
                 .into_iter()
@@ -254,6 +259,7 @@ fn detect_against(
 
     let mut result = include_transcripts(
         root,
+        version,
         DetectResult {
             new: new_files,
             changed: changed_files,
@@ -267,7 +273,11 @@ fn detect_against(
     Ok(result)
 }
 
-fn read_files(root: &Path, paths: &[PathBuf]) -> astria_core::Result<Vec<(String, FileEntry)>> {
+fn read_files(
+    root: &Path,
+    paths: &[PathBuf],
+    version: &str,
+) -> astria_core::Result<Vec<(String, FileEntry)>> {
     let mut entries = Vec::with_capacity(paths.len());
     for path in paths {
         let relative = path.strip_prefix(root).unwrap_or(path);
@@ -330,7 +340,7 @@ fn read_files(root: &Path, paths: &[PathBuf]) -> astria_core::Result<Vec<(String
             }
         }
 
-        let mut hash = hash_bytes(&bytes);
+        let mut hash = hash_bytes(&bytes, version);
         if let Some(language) = selected_language {
             hash.push(':');
             hash.push_str(language.name);
@@ -353,6 +363,7 @@ fn read_files(root: &Path, paths: &[PathBuf]) -> astria_core::Result<Vec<(String
 
 fn include_transcripts(
     root: &Path,
+    version: &str,
     mut detected: DetectResult,
 ) -> astria_core::Result<DetectResult> {
     // The normal walker intentionally excludes .astria. Sidecars nevertheless
@@ -383,7 +394,7 @@ fn include_transcripts(
                 path: relative,
                 file_type: astria_core::FileType::Document,
                 language: None,
-                content_hash: hash_bytes(&bytes),
+                content_hash: hash_bytes(&bytes, version),
                 size_bytes: bytes.len() as u64,
             };
             match stored {

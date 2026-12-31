@@ -55,7 +55,9 @@ impl Observation {
 
     pub fn header(&self) -> String {
         if let Some(age) = self.age {
-            let action = if self.value.status == "fresh" {
+            let action = if let Some(warning) = &self.value.version_warning {
+                warning.as_str()
+            } else if self.value.status == "fresh" {
                 "Run `astria status` to verify."
             } else {
                 "Run `astria status` and, if still stale, `astria update .`."
@@ -110,6 +112,12 @@ pub fn for_db(db: &Connection, db_path: &str) -> Option<Observation> {
 
 /// One header line when the working tree differs from the built snapshot.
 pub fn warning(freshness: &GraphFreshness) -> Option<String> {
+    if let Some(warning) = &freshness.version_warning {
+        return Some(format!(
+            "# source freshness: {}. {warning}\n",
+            freshness.status
+        ));
+    }
     if freshness.status == "fresh" {
         return None;
     }
