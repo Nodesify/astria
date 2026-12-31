@@ -44,7 +44,7 @@ enum DeclKind {
     Interface,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ReceiverCall {
     receiver: String,
     member: String,
@@ -92,8 +92,17 @@ fn class_scope(mut node: Node) -> std::ops::Range<usize> {
     node.byte_range()
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone)]
+struct NamedImport {
+    file: String,
+    line: u32,
+    exported: String,
+    local: String,
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct TypeIndex {
+    imports: Vec<NamedImport>,
     bindings: Vec<ReceiverBinding>,
     heritage: Vec<Heritage>,
     declarations: Vec<Declaration>,
@@ -101,6 +110,24 @@ pub struct TypeIndex {
 }
 
 impl TypeIndex {
+    pub(crate) fn collect(&mut self, file: PathBuf, source: &[u8], root: Node<'_>) {
+        Walker {
+            source,
+            file,
+            class_stack: Vec::new(),
+            index: self,
+        }
+        .walk(root);
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.imports.extend(other.imports);
+        self.bindings.extend(other.bindings);
+        self.heritage.extend(other.heritage);
+        self.declarations.extend(other.declarations);
+        self.calls.extend(other.calls);
+    }
+
     /// Interface declarations (file, label).
     fn interfaces(&self) -> impl Iterator<Item = &Declaration> {
         self.declarations
@@ -155,15 +182,27 @@ pub fn build_type_index(results: &[Extraction]) -> TypeIndex {
         let Some(tree) = parser.parse(&source, None) else {
             continue;
         };
-        let mut walker = Walker {
-            source: &source,
-            file: ext.file_path.clone(),
-            class_stack: Vec::new(),
-            index: &mut index,
-        };
-        walker.walk(tree.root_node());
+        index.collect(ext.file_path.clone(), &source, tree.root_node());
     }
     index
+}
+
+pub(crate) fn resolve(results: &mut [Extraction], type_index: &TypeIndex) {
+    let view = build_class_view(results, type_index);
+    let typed = typed_receivers(results, type_index, &view);
+    for (file, edge_index, target) in typed.rewrites {
+        let edge = &mut results[file].edges[edge_index];
+        edge.target = target;
+        edge.confidence = "RESOLVED".to_string();
+        edge.confidence_score = Some(0.85);
+    }
+    for (file, edge_index, target) in typed.typed_unresolved {
+        results[file].edges[edge_index].target = target;
+    }
+    dispatch_edges(results, type_index, &view);
+    // Heritage edges (`inherits`) for the TS family: an explicit
+    // extends/implements clause linking to the resolved base node.
+    heritage_edges(results, type_index, &view);
 }
 
 struct Walker<'a> {
@@ -290,6 +329,26 @@ impl<'a> Walker<'a> {
 
     fn walk(&mut self, node: Node) {
         match node.kind() {
+            "import_specifier" => {
+                let Some(name) = node.child_by_field_name("name") else {
+                    return;
+                };
+                let mut statement = node;
+                while statement.kind() != "import_statement" {
+                    let Some(parent) = statement.parent() else {
+                        return;
+                    };
+                    statement = parent;
+                }
+                self.index.imports.push(NamedImport {
+                    file: file_key(&self.file),
+                    line: statement.start_position().row as u32 + 1,
+                    exported: self.text(name).to_owned(),
+                    local: self
+                        .text(node.child_by_field_name("alias").unwrap_or(name))
+                        .to_owned(),
+                });
+            }
             "class_declaration" | "abstract_class_declaration" | "class" => {
                 let label = node
                     .child_by_field_name("name")
@@ -607,6 +666,9 @@ fn new_expression_type(value: Node, source: &[u8]) -> Option<String> {
 
 /// Per-file class/interface member index used by both resolution passes.
 struct ClassView {
+    /// Named imports bind a local type to a declaration in a resolved module.
+    imports: HashMap<(String, String), Option<(String, String)>>,
+    by_name: HashMap<String, Vec<String>>,
     /// (file-key, label) -> class-like node ids.
     decl_ids: HashMap<(String, String), Vec<String>>,
     /// class-like node id -> (member label -> member node id).
@@ -617,7 +679,10 @@ fn file_key(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn build_class_view(results: &[Extraction]) -> ClassView {
+fn build_class_view(results: &[Extraction], index: &TypeIndex) -> ClassView {
+    let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
+    let mut files = HashMap::new();
+    let mut modules = HashMap::new();
     let mut decl_ids: HashMap<(String, String), Vec<String>> = HashMap::new();
     let mut members: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
     for ext in results {
@@ -625,11 +690,27 @@ fn build_class_view(results: &[Extraction]) -> ClassView {
             continue;
         }
         let file = file_key(&ext.file_path);
-        let class_ids: Vec<String> = ext
+        if let Some(node) = ext.nodes.iter().find(|node| node.node_type == "file") {
+            files.insert(node.id.as_str(), file.clone());
+        }
+        for edge in ext.edges.iter().filter(|edge| edge.relation == "imports") {
+            if let Some(line) = edge.source_line {
+                // Two statements on one line cannot be paired with line-only evidence.
+                modules
+                    .entry((file.clone(), line))
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(edge.target.as_str()));
+            }
+        }
+        let class_ids: HashSet<String> = ext
             .nodes
             .iter()
             .filter(|n| n.node_type == "class")
             .map(|n| {
+                by_name
+                    .entry(n.label.clone())
+                    .or_default()
+                    .push(n.id.clone());
                 decl_ids
                     .entry((file.clone(), n.label.clone()))
                     .or_default()
@@ -664,30 +745,43 @@ fn build_class_view(results: &[Extraction]) -> ClassView {
                 .push(edge.target.clone());
         }
     }
-    ClassView { decl_ids, members }
+    let mut imports = HashMap::new();
+    for import in &index.imports {
+        let target = modules
+            .get(&(import.file.clone(), import.line))
+            .copied()
+            .flatten()
+            .and_then(|id| files.get(id))
+            .map(|file| (file.clone(), import.exported.clone()));
+        imports
+            .entry((import.file.clone(), import.local.clone()))
+            .and_modify(|slot| *slot = None)
+            .or_insert(target);
+    }
+    ClassView {
+        decl_ids,
+        members,
+        by_name,
+        imports,
+    }
 }
 
 impl ClassView {
-    /// Resolve a type name to class-like node ids: same file first, then a
-    /// unique same-named declaration anywhere in the corpus.
+    /// Local declarations and explicit imports take precedence. An unresolved
+    /// import must never silently select an unrelated type in another module.
     fn resolve_type(&self, file: &str, type_name: &str) -> Vec<String> {
-        if let Some(ids) = self
-            .decl_ids
-            .get(&(file.to_string(), type_name.to_string()))
-        {
-            return ids.clone();
-        }
-        let all: Vec<String> = self
-            .decl_ids
-            .iter()
-            .filter(|((_, label), _)| label == type_name)
-            .flat_map(|(_, ids)| ids.iter().cloned())
-            .collect();
-        if all.len() == 1 {
-            all
+        let key = (file.to_owned(), type_name.to_owned());
+        let candidates = if let Some(local) = self.decl_ids.get(&key) {
+            Some(local)
+        } else if let Some(import) = self.imports.get(&key) {
+            import.as_ref().and_then(|target| self.decl_ids.get(target))
         } else {
-            Vec::new()
-        }
+            self.by_name.get(type_name)
+        };
+        candidates
+            .filter(|ids| ids.len() == 1)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Member lookup through `extends` heritage (transitive, cycle-guarded).
@@ -717,23 +811,7 @@ impl ClassView {
                 .bases
                 .iter()
                 .filter(|(kind, _)| kind == "extends")
-                .filter_map(|(_, name)| {
-                    let ids = self
-                        .decl_ids
-                        .get(&(file_key(&heritage.file), name.clone()))
-                        .cloned()
-                        .unwrap_or_default();
-                    (!ids.is_empty()).then_some(ids).or_else(|| {
-                        let anywhere: Vec<String> = self
-                            .decl_ids
-                            .iter()
-                            .filter(|((_, label), _)| label == name)
-                            .flat_map(|(_, ids)| ids.iter().cloned())
-                            .collect();
-                        (anywhere.len() == 1).then_some(anywhere)
-                    })
-                })
-                .flatten()
+                .flat_map(|(_, name)| self.resolve_type(&file_key(&heritage.file), name))
                 .collect();
             if !bases.is_empty() {
                 if let Some(found) = self.lookup_member(index, &bases, member, depth + 1) {
@@ -759,10 +837,20 @@ pub struct TypedCalls {
 /// declared type of the receiver. TS family only; ambiguity stays
 /// untouched.
 pub fn resolve_typed_receivers(results: &[Extraction], index: &TypeIndex) -> TypedCalls {
-    let view = build_class_view(results);
+    typed_receivers(results, index, &build_class_view(results, index))
+}
+
+fn typed_receivers(results: &[Extraction], index: &TypeIndex, view: &ClassView) -> TypedCalls {
     let mut rewrites = Vec::new();
     let mut typed_unresolved = Vec::new();
 
+    let mut bindings_by_file: HashMap<&std::path::Path, Vec<&ReceiverBinding>> = HashMap::new();
+    for binding in &index.bindings {
+        bindings_by_file
+            .entry(&binding.file)
+            .or_default()
+            .push(binding);
+    }
     for (file_index, ext) in results.iter().enumerate() {
         if !matches!(ext.language.as_str(), "TypeScript" | "JavaScript") {
             continue;
@@ -797,12 +885,13 @@ pub fn resolve_typed_receivers(results: &[Extraction], index: &TypeIndex) -> Typ
                     .receiver
                     .strip_prefix("this.")
                     .unwrap_or(&call.receiver);
-                let visible: Vec<_> = index
-                    .bindings
-                    .iter()
+                let visible: Vec<_> = bindings_by_file
+                    .get(ext.file_path.as_path())
+                    .into_iter()
+                    .flatten()
+                    .copied()
                     .filter(|b| {
-                        file_key(&b.file) == file
-                            && b.field == field
+                        b.field == field
                             && (b.receiver == receiver || (field && b.receiver.is_empty()))
                             && b.scope.contains(&call.position)
                             && (!field || call.class_scope.as_ref() == Some(&b.scope))
@@ -879,21 +968,18 @@ pub fn resolve_typed_receivers(results: &[Extraction], index: &TypeIndex) -> Typ
 /// the `dispatch` relation so call-flow and impact views label them as
 /// such.
 pub fn add_dispatch_edges(results: &mut [Extraction], index: &TypeIndex) -> usize {
-    let view = build_class_view(results);
-    // Interface label -> ids (from AST declarations, not node kinds, so
-    // plain classes never masquerade as interfaces).
-    let mut interface_ids: HashMap<String, Vec<String>> = HashMap::new();
-    for decl in index.interfaces() {
-        let ids = view
-            .decl_ids
-            .get(&(file_key(&decl.file), decl.label.clone()))
-            .cloned()
-            .unwrap_or_default();
-        interface_ids
-            .entry(decl.label.clone())
-            .or_default()
-            .extend(ids);
-    }
+    dispatch_edges(results, index, &build_class_view(results, index))
+}
+
+fn dispatch_edges(results: &mut [Extraction], index: &TypeIndex, view: &ClassView) -> usize {
+    let interface_ids: HashSet<_> = index
+        .interfaces()
+        .filter_map(|decl| {
+            view.decl_ids
+                .get(&(file_key(&decl.file), decl.label.clone()))
+        })
+        .flatten()
+        .collect();
     let mut added = 0usize;
     for heritage in &index.heritage {
         let implemented: Vec<&String> = heritage
@@ -913,16 +999,13 @@ pub fn add_dispatch_edges(results: &mut [Extraction], index: &TypeIndex) -> usiz
             continue;
         };
         for interface_name in implemented {
-            let Some(interface_candidates) = interface_ids.get(interface_name.as_str()) else {
+            let Some(interface_id) = view.resolve_type(&file, interface_name).into_iter().next()
+            else {
                 continue;
             };
-            // Interfaces are declared once per project in practice; where
-            // several share a name the ambiguity stays unlinked rather
-            // than guessing an implementer relationship.
-            if interface_candidates.len() != 1 {
+            if !interface_ids.contains(&interface_id) {
                 continue;
             }
-            let interface_id = interface_candidates[0].clone();
             let interface_members = view.members.get(&interface_id);
             let Some(interface_members) = interface_members else {
                 continue;
@@ -973,8 +1056,12 @@ pub fn add_dispatch_edges(results: &mut [Extraction], index: &TypeIndex) -> usiz
 /// implementers, but inheritance questions and impact analysis need the
 /// base link itself, which previously did not exist. `extends A` plus
 /// `implements A` on one class collapses to a single edge.
-pub fn add_heritage_edges(results: &mut [Extraction], index: &TypeIndex) -> usize {
-    let view = build_class_view(results);
+#[cfg(test)]
+fn add_heritage_edges(results: &mut [Extraction], index: &TypeIndex) -> usize {
+    heritage_edges(results, index, &build_class_view(results, index))
+}
+
+fn heritage_edges(results: &mut [Extraction], index: &TypeIndex, view: &ClassView) -> usize {
     let mut pending: Vec<(PathBuf, ExtractedEdge)> = Vec::new();
     for heritage in &index.heritage {
         let file = file_key(&heritage.file);

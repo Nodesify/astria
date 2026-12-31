@@ -10,9 +10,10 @@ use std::process::{Command, Stdio};
 const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CORPUS_BYTES: usize = 256 * 1024 * 1024;
 
+#[derive(Clone, Copy)]
 pub(super) enum Revision<'a> {
     Commit(&'a str),
-    Index,
+    Index(&'a [u8]),
     WorkingTree,
 }
 
@@ -74,8 +75,17 @@ fn source_candidate(path: &str) -> bool {
         .unwrap_or("");
     astria_core::languages::for_extension(ext).is_some()
         || matches!(
+            Path::new(path).file_name().and_then(|n| n.to_str()),
+            Some("Cargo.toml" | "package.json")
+        )
+        || matches!(
             path,
-            "CODEOWNERS" | ".github/CODEOWNERS" | "docs/CODEOWNERS" | ".astriaignore"
+            "tsconfig.json"
+                | "jsconfig.json"
+                | "CODEOWNERS"
+                | ".github/CODEOWNERS"
+                | "docs/CODEOWNERS"
+                | ".astriaignore"
         )
 }
 
@@ -85,6 +95,10 @@ pub(super) fn is_code(path: &str) -> bool {
         .and_then(|s| s.to_str())
         .unwrap_or("");
     astria_core::languages::for_extension(ext).is_some()
+}
+
+pub(super) fn index_entries(root: &Path) -> Result<Vec<u8>> {
+    git(root, &["ls-files", "--stage", "-z"])
 }
 
 pub(super) fn load(root: &Path, revision: Revision<'_>) -> Result<Sources> {
@@ -111,11 +125,8 @@ pub(super) fn load(root: &Path, revision: Revision<'_>) -> Result<Sources> {
                 }
             }
         }
-        Revision::Index => {
-            for record in git(root, &["ls-files", "--stage", "-z"])?
-                .split(|b| *b == 0)
-                .filter(|r| !r.is_empty())
-            {
+        Revision::Index(index) => {
+            for record in index.split(|b| *b == 0).filter(|r| !r.is_empty()) {
                 let (meta, path) = utf8(record)?
                     .split_once('\t')
                     .ok_or_else(|| AstriaError::Graph("invalid index record".into()))?;
@@ -135,7 +146,7 @@ pub(super) fn load(root: &Path, revision: Revision<'_>) -> Result<Sources> {
         Revision::WorkingTree => {
             // Submodules have no language extension but may contain consumers.
             // Preserve that coverage gap for the working tree as for commits.
-            for record in git(root, &["ls-files", "--stage", "-z"])?
+            for record in index_entries(root)?
                 .split(|b| *b == 0)
                 .filter(|r| !r.is_empty())
             {
@@ -255,6 +266,61 @@ pub(super) fn load(root: &Path, revision: Revision<'_>) -> Result<Sources> {
 }
 
 fn read_objects(root: &Path, entries: &[(String, String)], sources: &mut Sources) -> Result<()> {
+    let mut total = 0usize;
+    visit_blobs(root, entries, |path, size, reader| {
+        if size > MAX_FILE_BYTES as u64 || total.saturating_add(size as usize) > MAX_CORPUS_BYTES {
+            sources
+                .issues
+                .push(format!("{path}: exceeds review source-size limit"));
+        } else {
+            let mut bytes = vec![0; size as usize];
+            reader.read_exact(&mut bytes)?;
+            total += bytes.len();
+            sources.files.insert(path.to_owned(), bytes);
+        }
+        Ok(())
+    })
+}
+
+/// Visit regular blobs by immutable object ID. Paths are relative to the
+/// project even when the graph is rooted below the Git repository.
+pub fn visit_commit_files(
+    root: &Path,
+    commit: &str,
+    paths: &std::collections::HashSet<&str>,
+    visit: impl FnMut(&str, u64, &mut dyn Read) -> Result<()>,
+) -> Result<()> {
+    let mut entries = Vec::new();
+    for record in git(root, &["ls-tree", "-r", "-z", commit, "--", "."])?
+        .split(|b| *b == 0)
+        .filter(|r| !r.is_empty())
+    {
+        let (meta, path) = utf8(record)?
+            .split_once('\t')
+            .ok_or_else(|| AstriaError::Graph("invalid Git tree entry".into()))?;
+        if !paths.contains(path) {
+            continue;
+        }
+        let mut fields = meta.split_whitespace();
+        if !matches!(fields.next(), Some("100644" | "100755")) || fields.next() != Some("blob") {
+            continue;
+        }
+        let oid = fields
+            .next()
+            .ok_or_else(|| AstriaError::Graph("missing Git object ID".into()))?;
+        entries.push((path.to_owned(), oid.to_owned()));
+    }
+    visit_blobs(root, &entries, visit)
+}
+
+fn visit_blobs(
+    root: &Path,
+    entries: &[(String, String)],
+    mut visit: impl FnMut(&str, u64, &mut dyn Read) -> Result<()>,
+) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
     let mut child = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -279,7 +345,6 @@ fn read_objects(root: &Path, entries: &[(String, String)], sources: &mut Sources
             .ok_or_else(|| AstriaError::Graph("Git batch stdout unavailable".into()))?,
     );
     let read_result = (|| -> Result<()> {
-        let mut total = 0usize;
         for (path, oid) in entries {
             let mut header = String::new();
             reader.read_line(&mut header)?;
@@ -293,19 +358,9 @@ fn read_objects(root: &Path, entries: &[(String, String)], sources: &mut Sources
             let size = parts[2]
                 .parse::<u64>()
                 .map_err(|_| AstriaError::Graph("invalid Git object size".into()))?;
-            if size > MAX_FILE_BYTES as u64
-                || total.saturating_add(size as usize) > MAX_CORPUS_BYTES
-            {
-                std::io::copy(&mut reader.by_ref().take(size), &mut std::io::sink())?;
-                sources
-                    .issues
-                    .push(format!("{path}: exceeds review source-size limit"));
-            } else {
-                let mut bytes = vec![0; size as usize];
-                reader.read_exact(&mut bytes)?;
-                total += bytes.len();
-                sources.files.insert(path.clone(), bytes);
-            }
+            let mut blob = reader.by_ref().take(size);
+            visit(path, size, &mut blob)?;
+            std::io::copy(&mut blob, &mut std::io::sink())?;
             let mut newline = [0];
             reader.read_exact(&mut newline)?;
             if newline != *b"\n" {
@@ -402,18 +457,24 @@ pub(super) fn changes(
 }
 
 type LineRanges = Vec<(u32, u32)>;
+pub(super) type Hunks = (LineRanges, LineRanges);
 
+/// Git puts all NUL-delimited raw names before the patches, in patch order.
+/// Only modified files need line ranges. Added/removed/renamed files use
+/// their entire declaration set. Never parse quoted paths from patch headers.
 pub(super) fn hunks(
     root: &Path,
     scope: &DiffScope,
     base: &str,
     head: &str,
-    change: &ChangedFile,
-) -> Result<(LineRanges, LineRanges)> {
-    // Added, deleted, renamed and untracked paths select complete declarations;
-    // there is no need to ask Git to render their potentially binary contents.
-    if change.old_path != change.new_path || change.status == "untracked" {
-        return Ok((Vec::new(), Vec::new()));
+    changes: &[ChangedFile],
+) -> Result<BTreeMap<String, Hunks>> {
+    let mut ranges = BTreeMap::<String, Hunks>::new();
+    if !changes
+        .iter()
+        .any(|c| c.status == "M" && c.old_path.as_deref().is_some_and(is_code))
+    {
+        return Ok(ranges);
     }
     let mut args = vec![
         "diff",
@@ -421,36 +482,71 @@ pub(super) fn hunks(
         "--no-textconv",
         "--no-color",
         "--no-renames",
+        "--raw",
+        "-z",
+        "--patch",
         "--unified=0",
+        "--diff-filter=M",
     ];
     args.extend(diff_args(scope, base, head));
     args.push("--");
-    if let Some(path) = &change.old_path {
-        args.push(path);
-    }
-    if let Some(path) = &change.new_path {
-        if Some(path) != change.old_path.as_ref() {
-            args.push(path);
+    let output = git(root, &args)?;
+    let malformed = || {
+        AstriaError::Graph(
+            "Git diff changed or returned inconsistent patch records. Retry the review.".into(),
+        )
+    };
+    let split = output
+        .windows(2)
+        .position(|pair| pair == [0, 0])
+        .ok_or_else(malformed)?;
+    let mut fields = output[..split].split(|b| *b == 0);
+    let mut names = Vec::new();
+    while let Some(meta) = fields.next() {
+        if !meta.ends_with(b" M") {
+            return Err(malformed());
         }
+        names.push(utf8(fields.next().ok_or_else(malformed)?)?);
     }
-    let patch = git(root, &args)?;
-    let pattern = regex::Regex::new(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-        .expect("literal hunk regex");
-    let mut old = Vec::new();
-    let mut new = Vec::new();
-    for cap in pattern.captures_iter(&String::from_utf8_lossy(&patch)) {
-        for (out, start, count) in [(&mut old, 1, 2), (&mut new, 3, 4)] {
-            let line = cap[start]
+    let mut names = names.into_iter();
+    let pattern = regex::bytes::Regex::new(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+        .map_err(|err| AstriaError::Graph(err.to_string()))?;
+    let mut current = None;
+    for line in output[split + 2..].split(|b| *b == b'\n') {
+        if line.starts_with(b"diff --git ") {
+            let name = names.next().ok_or_else(malformed)?;
+            current = Some(ranges.entry(name.to_owned()).or_default());
+            continue;
+        }
+        if !line.starts_with(b"@@ ") {
+            continue;
+        }
+        let (old, new) = current.as_deref_mut().ok_or_else(malformed)?;
+        let captures = pattern.captures(line).ok_or_else(malformed)?;
+        for (out, start, count) in [(old, 1, 2), (new, 3, 4)] {
+            let first = utf8(&captures[start])?
                 .parse::<u32>()
-                .map_err(|_| AstriaError::Graph("invalid hunk line".into()))?;
-            let len = cap
-                .get(count)
-                .map_or(Ok(1), |v| v.as_str().parse::<u32>())
-                .map_err(|_| AstriaError::Graph("invalid hunk count".into()))?;
+                .map_err(|_| malformed())?;
+            let len = match captures.get(count) {
+                Some(n) => utf8(n.as_bytes())?
+                    .parse::<u32>()
+                    .map_err(|_| malformed())?,
+                None => 1,
+            };
             if len > 0 {
-                out.push((line, line.saturating_add(len - 1)));
+                out.push((first, first.saturating_add(len - 1)));
             }
         }
     }
-    Ok((old, new))
+    if names.next().is_some()
+        || changes.iter().any(|c| {
+            c.status == "M"
+                && c.old_path
+                    .as_ref()
+                    .is_some_and(|path| !ranges.contains_key(path))
+        })
+    {
+        return Err(malformed());
+    }
+    Ok(ranges)
 }

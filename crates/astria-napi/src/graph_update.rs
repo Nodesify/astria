@@ -18,14 +18,19 @@ pub(super) fn corpus(root: &Path, detected: &DetectResult) -> Vec<PathBuf> {
     files
 }
 
+pub(super) struct Publication<'a> {
+    pub build_configuration: &'a str,
+    pub cli_version: Option<&'a str>,
+    pub initial_head: Option<&'a str>,
+}
+
 pub(super) fn publish(
     root: &Path,
     db: &Connection,
     detected: &DetectResult,
     extractions: &[astria_extract::Extraction],
     deferred: &[PathBuf],
-    build_configuration: &str,
-    cli_version: Option<&str>,
+    publication: Publication<'_>,
 ) -> Result<astria_build::BuildResult> {
     let tx = db.unchecked_transaction()?;
     let changed_sources: Vec<PathBuf> = detected
@@ -90,7 +95,7 @@ pub(super) fn publish(
     )?;
     tx.execute(
         "INSERT OR REPLACE INTO _meta (key, value) VALUES ('build_configuration', ?1)",
-        [build_configuration],
+        [publication.build_configuration],
     )?;
     tx.execute(
         "INSERT OR REPLACE INTO _meta (key, value) VALUES ('graph_published_at', ?1)",
@@ -103,7 +108,7 @@ pub(super) fn publish(
     // The npm CLI version is the one users upgrade; it is passed in by the
     // driver because only the TS package knows it. Absent means an internal
     // caller (tests, global merge) ran the pipeline without one.
-    if let Some(version) = cli_version {
+    if let Some(version) = publication.cli_version {
         tx.execute(
             "INSERT OR REPLACE INTO _meta (key, value) VALUES ('astria_version', ?1)",
             [version],
@@ -115,15 +120,11 @@ pub(super) fn publish(
         "INSERT OR REPLACE INTO _meta (key, value) VALUES ('extraction_hash_version', ?1)",
         [astria_core::EXTRACTION_HASH_VERSION],
     )?;
-    // Commit provenance: the HEAD the corpus was extracted from. The merge
-    // gate compares this with the repo's current HEAD to prove the graph
-    // represents that commit's content — a publish timestamp alone only
-    // proves the build happened LATER, not that it saw the commit.
-    if let Some(head) = git_head_commit(root) {
-        tx.execute(
-            "INSERT OR REPLACE INTO _meta (key, value) VALUES ('git_head', ?1)",
-            [&head],
-        )?;
+    // A new graph replaces the previous coverage claim, even when built
+    // outside Git or from uncommitted files.
+    tx.execute("DELETE FROM _meta WHERE key = 'git_head'", [])?;
+    if deferred.is_empty() {
+        refresh_commit(root, &tx, publication.initial_head)?;
     }
     // The generation advances INSIDE this transaction: the moment the core
     // graph changes commit, snapshot caches must key on the new state — even
@@ -137,10 +138,48 @@ pub(super) fn publish(
     Ok(result)
 }
 
+pub(crate) fn tree_is_clean(root: &Path) -> Option<bool> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args([
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--",
+            ".",
+            ":(exclude).astria",
+        ])
+        .output()
+        .ok()?;
+    output.status.success().then_some(output.stdout.is_empty())
+}
+
+/// The caller has just compared every discovered file with the manifest or
+/// published the new manifest under the writer lock. A subsequent commit
+/// of those same bytes can advance provenance without resetting graph age.
+pub(super) fn refresh_commit(root: &Path, db: &Connection, initial: Option<&str>) -> Result<()> {
+    let Some(head) = initial else {
+        return Ok(());
+    };
+    if crate::meta_value(db, "git_head").as_deref() == Some(head) {
+        return Ok(());
+    }
+    if tree_is_clean(root) == Some(true) && git_head_commit(root).as_deref() == Some(head) {
+        db.execute(
+            "INSERT OR REPLACE INTO _meta (key, value) VALUES ('git_head', ?1)",
+            [head],
+        )?;
+    }
+    Ok(())
+}
+
 /// Current HEAD commit of the project repository, when the project is a git
 /// work tree and git is available. Best-effort provenance: `None` means
 /// "unknown commit" and never fails the publish.
-fn git_head_commit(root: &Path) -> Option<String> {
+pub(crate) fn git_head_commit(root: &Path) -> Option<String> {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(root)

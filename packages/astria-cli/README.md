@@ -44,8 +44,10 @@ branch before assuming that the Rust fix affects JavaScript.
 
 The output above uses call-site lines. The full report also identifies
 declarations and evidence paths. This diff includes a changelog edit outside
-the structural model. Incomplete coverage means an unknown score and exit
-code 1. Use `--json` for every finding and coverage gap.
+the structural model. In schema version 2, this is a `partial` review with an
+unknown score. Local review exits 0 when it has usable evidence and 1 when
+review is unavailable. Use `--strict` in CI to reject partial coverage.
+`--json` separates comparison gaps from gaps shared by both revisions.
 
 ## Explore a repository
 
@@ -63,6 +65,10 @@ astria path <caller-id> <callee-id>
 astria status
 astria update .
 ```
+
+If a name matches several definitions, copy the exact ID for the intended
+file and line into `astria affected`. An empty list covers only indexed
+relationships within the selected depth and relation.
 
 See `astria --help-all` for advanced commands and
 [retrieval validation](https://github.com/Nodesify/astria/blob/main/website/docs/explanation/retrieval-validation.md)

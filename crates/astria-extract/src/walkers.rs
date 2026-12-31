@@ -1529,45 +1529,20 @@ fn find_rationale_tag(line: &str, comment_prefix: &str) -> Option<&'static str> 
 // Single-file extraction
 // ---------------------------------------------------------------------------
 
-/// One-based inclusive declaration ranges for mapping revision hunks onto
-/// extracted symbols. Reject invalid trees so risk analysis can report partial
-/// coverage instead of interpreting a parser recovery as a full analysis.
-pub fn declaration_spans(
-    cfg: &LanguageConfig,
-    source: &[u8],
-) -> Result<Vec<(u32, u32)>, AstriaError> {
-    if !cfg.compiled_in {
-        return Err(AstriaError::Parse {
-            file: "<source>".into(),
-            message: format!("{} grammar is unavailable", cfg.name),
-        });
-    }
-    let mut parser = Parser::new();
-    parser
-        .set_language(&(cfg.language_fn)())
-        .map_err(|e| AstriaError::Parse {
-            file: "<source>".into(),
-            message: e.to_string(),
-        })?;
-    let tree = parser
-        .parse(source, None)
-        .ok_or_else(|| AstriaError::Parse {
-            file: "<source>".into(),
-            message: "parse returned None".into(),
-        })?;
-    if tree.root_node().has_error() {
-        return Err(AstriaError::Parse {
-            file: "<source>".into(),
-            message: "source contains syntax errors".into(),
-        });
-    }
+pub(crate) fn declaration_spans(cfg: &LanguageConfig, root: Node<'_>) -> Vec<(u32, u32)> {
     let mut spans = Vec::new();
-    let mut pending = vec![tree.root_node()];
+    let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         if cfg.function_types.contains(&node.kind())
             || cfg.class_types.contains(&node.kind())
             || cfg.closure_types.contains(&node.kind())
             || matches!(node.kind(), "const_item" | "static_item")
+            || (cfg.name == "Go"
+                && (node.kind() == "method_elem"
+                    || (node.kind() == "type_spec"
+                        && node.parent().is_some_and(|parent| {
+                            parent.start_position().row != node.start_position().row
+                        }))))
         {
             let end = node.end_position();
             spans.push((
@@ -1579,7 +1554,7 @@ pub fn declaration_spans(
         pending.extend(node.children(&mut cursor));
     }
     spans.sort_unstable();
-    Ok(spans)
+    spans
 }
 
 pub(crate) fn extract_single(
@@ -1608,9 +1583,24 @@ pub fn extract_source(
             "grammar not compiled into this build",
         ));
     }
-    let source_ref = source;
+    let tree = parse_source(path, cfg, source)?;
+    Ok(extract_tree(path, cfg, naming, source, tree.root_node()))
+}
 
-    let language = (cfg.language_fn)();
+pub(crate) fn parse_source(
+    path: &Path,
+    cfg: &LanguageConfig,
+    source: &[u8],
+) -> Result<tree_sitter::Tree, AstriaError> {
+    let language = if cfg.name == "TypeScript"
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("tsx"))
+    {
+        tree_sitter_typescript::LANGUAGE_TSX.into()
+    } else {
+        (cfg.language_fn)()
+    };
     let mut parser = Parser::new();
     parser
         .set_language(&language)
@@ -1619,14 +1609,21 @@ pub fn extract_source(
             message: e.to_string(),
         })?;
 
-    let tree = parser
-        .parse(source_ref, None)
+    parser
+        .parse(source, None)
         .ok_or_else(|| AstriaError::Parse {
             file: path.display().to_string(),
             message: "parse returned None".to_string(),
-        })?;
+        })
+}
 
-    let root = tree.root_node();
+pub(crate) fn extract_tree(
+    path: &Path,
+    cfg: &LanguageConfig,
+    naming: &Path,
+    source: &[u8],
+    root: Node<'_>,
+) -> Extraction {
     let fid = file_stem(naming);
     let file_id = make_node_id(&[&fid]);
 
@@ -1658,7 +1655,7 @@ pub fn extract_source(
         source_file: path.to_path_buf(),
         source_line: None,
         docstring: if cfg.name == "Rust" {
-            rust_module_doc(&root, source_ref)
+            rust_module_doc(&root, source)
         } else {
             None
         },
@@ -1709,14 +1706,14 @@ pub fn extract_source(
         ExtractionStatus::Complete
     };
 
-    Ok(Extraction {
+    Extraction {
         file_path: path.to_path_buf(),
         language: cfg.name.to_string(),
         nodes: state.nodes,
         edges: state.edges,
         status,
         notes,
-    })
+    }
 }
 
 /// First few parse-error locations ("parse error at line N"), scanning the

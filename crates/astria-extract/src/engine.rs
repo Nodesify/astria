@@ -372,20 +372,7 @@ fn extract_inner(
     // `receiver::type::<Type>::<member>` target for cross-repository
     // matching. Interfaces dispatch to implementers as possible targets.
     let type_index = crate::types::build_type_index(&results);
-    let typed = crate::types::resolve_typed_receivers(&results, &type_index);
-    for (file, edge_index, target) in typed.rewrites {
-        let edge = &mut results[file].edges[edge_index];
-        edge.target = target;
-        edge.confidence = "RESOLVED".to_string();
-        edge.confidence_score = Some(0.85);
-    }
-    for (file, edge_index, target) in typed.typed_unresolved {
-        results[file].edges[edge_index].target = target;
-    }
-    crate::types::add_dispatch_edges(&mut results, &type_index);
-    // Heritage edges (`inherits`) for the TS family: an explicit
-    // extends/implements clause linking to the resolved base node.
-    crate::types::add_heritage_edges(&mut results, &type_index);
+    crate::types::resolve(&mut results, &type_index);
 
     // Go: interface nodes + implicit-implementer dispatch edges, and
     // member calls on declared-receiver locals. Python: module-level

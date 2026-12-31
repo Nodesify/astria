@@ -6,8 +6,59 @@
 //! stays exactly as unresolved as before; this layer only adds mappings
 //! the project itself declared.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+
+// All metadata and file-existence checks must see the same revision.
+enum Files<'a> {
+    Disk,
+    Snapshot(&'a BTreeMap<String, Vec<u8>>),
+}
+
+impl Files<'_> {
+    fn key(path: &Path) -> String {
+        let key = normalize_separators(&path.to_string_lossy());
+        if key == "." {
+            String::new()
+        } else {
+            key.trim_start_matches("./").to_owned()
+        }
+    }
+
+    fn json(&self, path: &Path) -> Option<serde_json::Value> {
+        match self {
+            Self::Disk => serde_json::from_slice(&std::fs::read(path).ok()?).ok(),
+            Self::Snapshot(files) => serde_json::from_slice(files.get(&Self::key(path))?).ok(),
+        }
+    }
+
+    fn members(&self, dir: &Path) -> Vec<PathBuf> {
+        match self {
+            Self::Disk => std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.ok().map(|e| e.path()))
+                .collect(),
+            Self::Snapshot(files) => files
+                .keys()
+                .filter_map(|name| {
+                    let path = Path::new(name);
+                    let parent = path.parent()?;
+                    (path.file_name()? == "package.json"
+                        && parent.parent()? == Path::new(&Self::key(dir)))
+                    .then(|| parent.to_path_buf())
+                })
+                .collect(),
+        }
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        match self {
+            Self::Disk => path.is_file(),
+            Self::Snapshot(files) => files.contains_key(&Self::key(path)),
+        }
+    }
+}
 
 /// Longest-prefix alias mappings plus workspace package entries, loaded
 /// once per extraction run from the project root.
@@ -107,13 +158,10 @@ fn normalize_separators(path: &str) -> String {
 /// tsconfig.json / jsconfig.json. `paths` values are arrays; only the
 /// first target of each alias is used (multiple targets are ambiguous
 /// project intent — one mapping is better than guessing).
-fn load_tsconfig_aliases(root: &Path) -> Vec<(String, String)> {
+fn load_tsconfig_aliases(root: &Path, files: &Files) -> Vec<(String, String)> {
     let mut aliases = Vec::new();
     for name in ["tsconfig.json", "jsconfig.json"] {
-        let Ok(text) = std::fs::read_to_string(root.join(name)) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        let Some(value) = files.json(&root.join(name)) else {
             continue;
         };
         let options = value.get("compilerOptions");
@@ -168,12 +216,9 @@ fn load_tsconfig_aliases(root: &Path) -> Vec<(String, String)> {
 /// resolve only when the pointed-to file exists with a source extension —
 /// a `main` of `dist/index.js` (build output) is deliberately not mapped
 /// when the authored `src/index.ts` sits next to it.
-fn load_workspace_entries(root: &Path) -> HashMap<String, PathBuf> {
+fn load_workspace_entries(root: &Path, files: &Files) -> HashMap<String, PathBuf> {
     let mut entries = HashMap::new();
-    let Ok(text) = std::fs::read_to_string(root.join("package.json")) else {
-        return entries;
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+    let Some(value) = files.json(&root.join("package.json")) else {
         return entries;
     };
     let mut patterns: Vec<String> = Vec::new();
@@ -201,15 +246,8 @@ fn load_workspace_entries(root: &Path) -> HashMap<String, PathBuf> {
         let Some(dir) = strip_prefix_path(root, prefix) else {
             continue;
         };
-        let Ok(read) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in read.filter_map(|e| e.ok()) {
-            let member = entry.path().join("package.json");
-            let Ok(member_text) = std::fs::read_to_string(&member) else {
-                continue;
-            };
-            let Ok(member_value) = serde_json::from_str::<serde_json::Value>(&member_text) else {
+        for entry in files.members(&dir) {
+            let Some(member_value) = files.json(&entry.join("package.json")) else {
                 continue;
             };
             let Some(name) = member_value.get("name").and_then(|n| n.as_str()) else {
@@ -221,22 +259,21 @@ fn load_workspace_entries(root: &Path) -> HashMap<String, PathBuf> {
                 };
                 // `pointed` is manifest content: a value that leaves the
                 // scanned tree is never stat'ed.
-                let Some(candidate) =
-                    astria_core::security::confine_to_root(&entry.path(), pointed, root)
+                let Some(candidate) = astria_core::security::confine_to_root(&entry, pointed, root)
                 else {
                     continue;
                 };
                 // Authored TypeScript source only: a `main` pointing at
                 // dist/build output is compilation, not source; JS-only
                 // entries keep the pre-existing bare-name resolution.
-                let resolved = source_entry(&candidate).or_else(|| {
+                let resolved = source_entry(files, &candidate).or_else(|| {
                     candidate
                         .extension()
                         .is_none()
                         .then(|| {
                             ["ts", "mts", "tsx"]
                                 .iter()
-                                .find_map(|ext| source_entry(&candidate.with_extension(ext)))
+                                .find_map(|ext| source_entry(files, &candidate.with_extension(ext)))
                         })
                         .flatten()
                 });
@@ -251,8 +288,8 @@ fn load_workspace_entries(root: &Path) -> HashMap<String, PathBuf> {
 }
 
 /// The pointed entry, or its index sibling when it names a directory.
-fn source_entry(candidate: &Path) -> Option<PathBuf> {
-    if candidate.is_file() {
+fn source_entry(files: &Files, candidate: &Path) -> Option<PathBuf> {
+    if files.is_file(candidate) {
         // Only authored TypeScript source counts (see the caller note).
         return matches!(
             candidate.extension().and_then(|e| e.to_str()),
@@ -260,10 +297,10 @@ fn source_entry(candidate: &Path) -> Option<PathBuf> {
         )
         .then(|| candidate.to_path_buf());
     }
-    if candidate.is_dir() {
+    if matches!(files, Files::Snapshot(_)) || candidate.is_dir() {
         for index in ["index.ts", "index.mts", "index.tsx"] {
             let sibling = candidate.join(index);
-            if sibling.is_file() {
+            if files.is_file(&sibling) {
                 return Some(sibling);
             }
         }
@@ -285,10 +322,18 @@ fn strip_prefix_path(root: &Path, prefix: &str) -> Option<PathBuf> {
 /// metadata yields an empty/partial context — never an error, and never a
 /// guess beyond what the project itself declared.
 pub fn load_import_context(root: &Path) -> ImportContext {
+    context(root, &Files::Disk)
+}
+
+pub(crate) fn snapshot_imports(files: &BTreeMap<String, Vec<u8>>) -> ImportContext {
+    context(Path::new("."), &Files::Snapshot(files))
+}
+
+fn context(root: &Path, files: &Files) -> ImportContext {
     ImportContext {
         root: root.to_path_buf(),
-        aliases: load_tsconfig_aliases(root),
-        workspace_entries: load_workspace_entries(root),
+        aliases: load_tsconfig_aliases(root, files),
+        workspace_entries: load_workspace_entries(root, files),
     }
 }
 

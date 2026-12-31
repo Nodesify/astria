@@ -14,17 +14,22 @@ export interface ChangeConsumer {
 }
 
 export interface ChangeReview {
-  schemaVersion: 1;
+  schemaVersion: 2;
+  status: 'complete' | 'partial' | 'unavailable' | 'no-changes';
   score: number | null; level: string; scope: string;
   baseCommit: string; requestedBaseCommit: string; headCommit: string | null;
   beforeIdentity: string; afterIdentity: string;
   changedFiles: Array<{ status: string; oldPath: string | null; newPath: string | null }>;
   declarations: ChangedDeclaration[]; consumers: ChangeConsumer[];
   impacted: number; directConsumers: number; inferredConsumers: number; testConsumers: number;
-  coverageComplete: boolean; coverageIssues: string[];
+  coverageComplete: boolean; coverageIssues: string[]; baselineIssues: string[];
   unresolvedBefore: number; unresolvedAfter: number;
   filesIndexedBefore: number; filesIndexedAfter: number; indexingMs: number;
   text: string;
+}
+
+export function coverageGaps(review: ChangeReview): string[] {
+  return [...review.coverageIssues, ...review.baselineIssues.map(issue => `Both revisions: ${issue}`)];
 }
 
 export interface ReviewOptions { graph: string; staged?: boolean; base?: string; head?: string }

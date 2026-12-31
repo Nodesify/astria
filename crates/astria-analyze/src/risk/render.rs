@@ -1,5 +1,5 @@
 //! Review order and grouping are presentation choices. Keep all paths in JSON.
-use super::{Consumer, ReviewReport};
+use super::{Consumer, CoverageIssue, ReviewReport, ReviewStatus};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -118,11 +118,35 @@ fn consumers(out: &mut String, report: &ReviewReport) {
     }
 }
 
+fn write_gaps(out: &mut String, heading: &str, gaps: &[CoverageIssue]) {
+    if gaps.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "\n## {heading}");
+    for issues in gaps.chunk_by(|a, b| a.group == b.group) {
+        let _ = writeln!(out, "\n### {} ({})\n", issues[0].group, issues.len());
+        for issue in issues {
+            let _ = writeln!(out, "- {}", issue.message);
+        }
+    }
+}
+
 pub fn render(report: &ReviewReport) -> String {
-    let coverage = if report.coverage_complete {
-        "complete for supported source"
-    } else {
-        "incomplete — risk unknown"
+    let coverage = match report.status {
+        ReviewStatus::NoChanges => {
+            let message = match report.scope.as_str() {
+                "staged" => "No staged changes. Stage a file with `git add <path>` or use `astria risk` to review the working tree.",
+                "commit-range" => "No changes in this range. Check the base and head revisions.",
+                _ => "No working tree changes. Use `astria risk --base <ref>` to review committed work.",
+            };
+            return format!(
+                "# Change review · {} · no-changes\n\n{message}\n",
+                report.scope
+            );
+        }
+        ReviewStatus::Complete => "complete for supported source",
+        ReviewStatus::Partial => "partial — some paths may be missing, score unknown",
+        ReviewStatus::Unavailable => "unavailable — no reliable review, score unknown",
     };
     let mut out = format!(
         "# Change review · {}\n\nCoverage: {coverage}. {} changed files, {} surviving consumers \
@@ -134,22 +158,18 @@ pub fn render(report: &ReviewReport) -> String {
         report.inferred_consumers,
         report.test_consumers
     );
-    if report.changed_files.is_empty() {
-        out.push_str(match report.scope.as_str() {
-            "staged" => "\nNo staged changes. Stage a file with `git add <path>` or use `astria risk` to review the working tree.\n",
-            "commit-range" => "\nNo changes in this range. Check the base and head revisions.\n",
-            _ => "\nNo working tree changes. Use `astria risk --base <ref>` to review committed work.\n",
-        });
-    } else if report.impacted == 0 {
+    if report.status != ReviewStatus::Unavailable && report.impacted == 0 {
         out.push_str(
             "\nNo surviving references found in this scope. Runtime dependencies may be missing.\n",
         );
     }
     if !report.coverage_complete {
-        out.push_str("\nCoverage gaps (details below)\n");
-        for issues in report.coverage_issues.chunk_by(|a, b| a.group == b.group) {
-            let _ = writeln!(out, "- {} ({})", issues[0].group, issues.len());
-        }
+        let _ = writeln!(
+            out,
+            "\nCoverage gaps: {} specific to this comparison, {} shared by both revisions.",
+            report.coverage_issues.len(),
+            report.baseline_issues.len()
+        );
     }
     consumers(&mut out, report);
     if !report.declarations.is_empty() {
@@ -164,13 +184,12 @@ pub fn render(report: &ReviewReport) -> String {
             out.push('\n');
         }
     }
-    out.push_str("\n## Coverage\n");
-    for issues in report.coverage_issues.chunk_by(|a, b| a.group == b.group) {
-        let _ = writeln!(out, "\n### {}\n", issues[0].group);
-        for issue in issues {
-            let _ = writeln!(out, "- {}", issue.message);
-        }
-    }
+    write_gaps(
+        &mut out,
+        "Changes with limited coverage",
+        &report.coverage_issues,
+    );
+    write_gaps(&mut out, "Gaps in both revisions", &report.baseline_issues);
     let score = report
         .score
         .map(|s| format!("{s}/100 ({})", report.level))

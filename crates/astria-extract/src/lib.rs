@@ -6,6 +6,7 @@ pub mod langs;
 pub mod manifest;
 pub mod naming;
 pub mod refs;
+pub mod review;
 pub mod schema;
 pub mod walkers;
 
@@ -16,7 +17,7 @@ pub use project::{load_import_context, ImportContext};
 pub use refs::resolve_cross_file_references;
 pub use schema::{ExtractedEdge, ExtractedNode, Extraction, ExtractionStatus};
 pub use types::{add_dispatch_edges, build_type_index, resolve_typed_receivers};
-pub use walkers::{declaration_spans, extract_source};
+pub use walkers::extract_source;
 
 /// The content-hash family the extraction layer stores under: the plain
 /// file hash, or that hash suffixed with `:gws-rev:<revision>` for Google

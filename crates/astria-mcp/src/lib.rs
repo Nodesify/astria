@@ -396,18 +396,18 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 let mut out = check.as_ref().map(|v| v.header()).unwrap_or_else(||
                     "# source freshness: unknown (no local source check). Verify the current source.\n".into());
                 let scope = format!("within depth {depth} via {}", relation.as_deref().unwrap_or("all impact relations"));
+                let seed_file = rel(&r.seed_file);
+                let line = r.seed_line.map(|n| format!(":{n}")).unwrap_or_default();
+                if !seed_file.is_empty() {
+                    out.push_str(&format!("Target: {seed_file}{line} [{}]\n", r.seed));
+                }
                 if r.total == 0 {
                     out.push_str(&format!("No indexed references found for \"{}\" {scope}. Runtime dependencies may be missing.\n", r.seed_label));
                 } else {
                     out.push_str(&format!("Blast radius of {} ({}, {} hits {scope}):\n", r.seed_label, r.seed, r.total));
                 }
-                // Hops across INFERRED edges have no source locus (or a
-                // name too common to bind) — visibly weaker evidence than
-                // source-verified hops. RESOLVED hops (call extracted from
-                // source, unique name binding) are trustworthy and carry
-                // no alarm; the provenance is in the per-hit text.
                 if r.hits.iter().any(|h| h.provenance == "INFERRED") {
-                    out.push_str("(hits marked [INFERRED] have no source locus — edges reconstructed from name references)\n");
+                    out.push_str("(INFERRED marks a possible connection. Verify the caller and dispatch path in source.)\n");
                 }
                 let mut last_depth = 0;
                 for h in &r.hits {
@@ -431,7 +431,7 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 }
                 let mut result = text_result(out);
                 result["structuredContent"] = json!({
-                    "seed": r.seed, "seedLabel": r.seed_label, "total": r.total,
+                    "seed": r.seed, "seedLabel": r.seed_label, "seedFile": seed_file, "seedLine": r.seed_line, "total": r.total,
                     "depth": depth, "relation": relation,
                     "freshness": check.map(|v| v.json()).unwrap_or_else(|| json!({"status": "unknown", "checkMode": "unavailable"})),
                     "hits": r.hits.iter().map(|h| json!({

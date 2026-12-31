@@ -21,6 +21,8 @@ export async function affectedCommand(node: string, opts: {
             freshness, depth, relation: opts.relation ?? null,
             seed: result.seed,
             seedLabel: result.seedLabel,
+            seedFile: result.seedFile,
+            seedLine: result.seedLine ?? null,
             total: result.total,
             hits: result.hits,
           },
@@ -37,11 +39,14 @@ export async function affectedCommand(node: string, opts: {
     } else {
       console.warn(`Source status: ${freshness.status}. Run \`astria update .\` before relying on these results.`);
     }
+    const line = result.seedLine == null ? '' : `:${result.seedLine}`;
+    const location = result.seedFile ? ` at ${result.seedFile}${line}` : '';
+    console.log(`Target: ${result.seedLabel}${location} [${result.seed}]`);
     if (result.total === 0) {
-      console.log(`No indexed references found for "${result.seedLabel}" ${scope}. Runtime dependencies may be missing.`);
+      console.log(`No indexed references found ${scope}. Runtime dependencies may be missing.`);
       return;
     }
-    console.log(`Blast radius of "${result.seedLabel}" (${result.total} hits ${scope}):`);
+    console.log(`Blast radius (${result.total} hits ${scope}):`);
     console.log();
     let lastDepth = 0;
     let sawInferred = false;
@@ -61,10 +66,12 @@ export async function affectedCommand(node: string, opts: {
     }
     if (sawInferred) {
       console.log();
-      console.log('  (hits marked INFERRED have no source locus — reconstructed from name references)');
+      console.log('  (INFERRED marks a possible connection. Verify the caller and dispatch path in source.)');
     }
   } catch (e: any) {
-    console.error(`Error: ${e.message || e}`);
+    const error = e.message || String(e);
+    if (opts.json) console.log(JSON.stringify({ node, error }));
+    else console.error(`Error: ${error}`);
     process.exitCode = 1;
   }
 }

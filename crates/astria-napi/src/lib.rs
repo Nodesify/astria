@@ -726,6 +726,8 @@ pub struct GraphStatsJs {
 pub struct GraphBuildInfoJs {
     /// Finished-at timestamp of the most recent completed pipeline run.
     pub graph_published_at: Option<String>,
+    pub recorded_head: Option<String>,
+    pub current_head: Option<String>,
     /// npm CLI version of the driver that built the graph; None means an
     /// internal caller ran the pipeline without one.
     pub astria_version: Option<String>,
@@ -844,6 +846,8 @@ pub struct AffectedHitJs {
 pub struct AffectedResultJs {
     pub seed: String,
     pub seed_label: String,
+    pub seed_file: String,
+    pub seed_line: Option<i64>,
     pub total: i32,
     pub hits: Vec<AffectedHitJs>,
     pub freshness: query_contract::GraphFreshnessJs,
@@ -1025,6 +1029,8 @@ pub fn graph_build_info(root: String) -> napi::Result<GraphBuildInfoJs> {
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     Ok(GraphBuildInfoJs {
         graph_published_at: meta_value(&db, "graph_published_at"),
+        recorded_head: meta_value(&db, "git_head"),
+        current_head: pipeline::git_head_commit(std::path::Path::new(&root)),
         astria_version: meta_value(&db, "astria_version"),
         pipeline_version: meta_value(&db, "pipeline_version"),
         extraction_hash_version: meta_value(&db, "extraction_hash_version"),
@@ -1043,8 +1049,7 @@ pub struct SourceCoverageJs {
     /// Why git could not be consulted, when it could not.
     pub git_error: Option<String>,
     pub current_head: Option<String>,
-    /// HEAD recorded in the graph at publication time. `None` on graphs
-    /// built before commit provenance was recorded.
+    /// HEAD last verified for this graph on a clean checkout.
     pub recorded_head: Option<String>,
     /// Whether the work tree has uncommitted/untracked changes, when known.
     pub tree_dirty: Option<bool>,
@@ -1069,10 +1074,24 @@ pub struct SourceCoverageJs {
 /// re-reads the corpus.
 #[napi]
 pub fn verify_source_commit(root: String) -> napi::Result<SourceCoverageJs> {
-    use sha2::{Digest, Sha256};
+    verify_commit(root, false)
+}
+
+/// Local changes are evaluated separately by risk. Check the graph against
+/// the immutable base commit even when the index or working tree has edits.
+#[napi]
+pub fn verify_review_base(root: String) -> napi::Result<SourceCoverageJs> {
+    verify_commit(root, true)
+}
+
+fn verify_commit(root: String, review_base: bool) -> napi::Result<SourceCoverageJs> {
     let root_pb = PathBuf::from(&root);
     let db =
         pipeline::load_graph_db(&root_pb).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+
+    let _snapshot = db
+        .unchecked_transaction()
+        .map_err(|err| napi::Error::from_reason(err.to_string()))?;
 
     // Current HEAD. Distinguish "not a repository" from "git failed".
     let rev = std::process::Command::new("git")
@@ -1127,28 +1146,7 @@ pub fn verify_source_commit(root: String) -> napi::Result<SourceCoverageJs> {
         return Ok(coverage);
     }
 
-    // Uncommitted/untracked changes make HEAD-content equality unprovable
-    // without a blob-by-blob comparison; the graph may describe the dirty
-    // tree rather than the commit. The graph's own `.astria/` sidecars are
-    // expected to be untracked and never count as dirt.
-    let dirty = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .arg("status")
-        .arg("--porcelain")
-        .arg("--untracked-files=normal")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                // Porcelain v1: "XY PATH" — the path starts after the two
-                // status columns and one space.
-                .any(|line| !line[3.min(line.len())..].starts_with(".astria/"))
-        });
-    coverage.tree_dirty = dirty;
+    coverage.tree_dirty = pipeline::tree_is_clean(&root_pb).map(|clean| !clean);
 
     // Content comparison: every manifest row must still hash to its
     // recorded value (the manifest's versioned scheme, with the version
@@ -1158,50 +1156,27 @@ pub fn verify_source_commit(root: String) -> napi::Result<SourceCoverageJs> {
     let mut stmt = db
         .prepare("SELECT file_path, content_hash FROM file_manifest")
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
-    let rows: Vec<(String, String)> = stmt
+    let rows = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(|e| napi::Error::from_reason(e.to_string()))?
-        .flatten()
-        .collect();
+        .map_err(|err| napi::Error::from_reason(err.to_string()))?
+        .collect::<rusqlite::Result<std::collections::BTreeMap<_, _>>>()
+        .map_err(|err| napi::Error::from_reason(err.to_string()))?;
     drop(stmt);
-    let mut samples: Vec<String> = Vec::new();
-    for (path, recorded) in &rows {
-        coverage.files_checked += 1;
-        // Manifest paths are stored relative to the project root; resolve
-        // them, or every read fails and the whole corpus looks deleted.
-        let stored = std::path::Path::new(path);
-        let resolved: std::path::PathBuf = if stored.is_absolute() {
-            stored.to_path_buf()
-        } else {
-            root_pb.join(stored)
-        };
-        let bytes = match std::fs::read(&resolved) {
-            Err(_) => {
-                coverage.files_missing += 1;
-                if samples.len() < 5 {
-                    samples.push(format!("{path:?} deleted"));
-                }
-                continue;
-            }
-            Ok(bytes) => bytes,
-        };
-        let mut hasher = Sha256::new();
-        hasher.update(hash_version.as_bytes());
-        hasher.update([0u8]);
-        hasher.update(&bytes);
-        let actual = format!("{:x}", hasher.finalize());
-        // Code files store the detected language after the digest
-        // (`<sha256>:<Language>`) so extraction can invalidate on language
-        // changes. Compare only the digest against the freshly hashed bytes.
-        let recorded_hash = recorded.split(':').next().unwrap_or(recorded.as_str());
-        if !actual.eq_ignore_ascii_case(recorded_hash) {
-            coverage.files_mismatched += 1;
-            if samples.len() < 5 {
-                samples.push(format!("{path:?} changed"));
-            }
+    if review_base {
+        verify_manifest_blobs(&root_pb, &rows, &hash_version, &mut coverage)?;
+    } else {
+        for (path, recorded) in &rows {
+            let bytes = std::fs::read(root_pb.join(path)).ok();
+            check_manifest_entry(
+                &mut coverage,
+                &hash_version,
+                path,
+                recorded,
+                bytes.as_deref(),
+                false,
+            );
         }
     }
-    coverage.drift_samples = samples;
 
     // Verdict: identity first, then content, then tree cleanliness.
     let short = |h: &Option<String>| {
@@ -1211,7 +1186,7 @@ pub fn verify_source_commit(root: String) -> napi::Result<SourceCoverageJs> {
     };
     let Some(recorded) = coverage.recorded_head.clone() else {
         coverage.covers_head = Some(false);
-        coverage.reason = "graph predates commit provenance — rebuild with `astria run` so the covered commit is recorded".to_string();
+        coverage.reason = "graph has no verified Git baseline — run `astria update .` on a clean HEAD before staging changes".into();
         return Ok(coverage);
     };
     let Some(current) = current_head else {
@@ -1233,6 +1208,24 @@ pub fn verify_source_commit(root: String) -> napi::Result<SourceCoverageJs> {
             "graph was built from {} but {} file(s) drifted since publication — run `astria update`",
             short(&coverage.current_head),
             coverage.files_mismatched + coverage.files_missing
+        );
+        return Ok(coverage);
+    }
+    if pipeline::git_head_commit(&root_pb).as_deref() != Some(current.as_str()) {
+        coverage.covers_head = Some(false);
+        coverage.reason = "HEAD changed during verification. Retry on a stable revision.".into();
+        return Ok(coverage);
+    }
+    if rows.is_empty() {
+        coverage.covers_head = Some(false);
+        coverage.reason = "graph has no manifest entries to verify".into();
+        return Ok(coverage);
+    }
+    if review_base {
+        coverage.covers_head = Some(true);
+        coverage.reason = format!(
+            "graph matches the committed baseline at {}",
+            short(&coverage.current_head)
         );
         return Ok(coverage);
     }
@@ -1262,6 +1255,86 @@ pub fn verify_source_commit(root: String) -> napi::Result<SourceCoverageJs> {
         }
     }
     Ok(coverage)
+}
+
+fn check_manifest_entry(
+    coverage: &mut SourceCoverageJs,
+    version: &str,
+    path: &str,
+    recorded: &str,
+    bytes: Option<&[u8]>,
+    git_blob: bool,
+) {
+    use sha2::{Digest, Sha256};
+    coverage.files_checked += 1;
+    let digest = |source: &[u8]| {
+        let mut hasher = Sha256::new();
+        hasher.update(version.as_bytes());
+        hasher.update([0u8]);
+        hasher.update(source);
+        format!("{:x}", hasher.finalize())
+    };
+    let expected = recorded.split(':').next().unwrap_or(recorded);
+    let reason = if let Some(bytes) = bytes {
+        if digest(bytes).eq_ignore_ascii_case(expected) {
+            return;
+        }
+        // The clean checkout recorded by publication can have CRLF while
+        // the immutable Git blob stores LF. Compare only these two forms.
+        if git_blob && !bytes.contains(&0) && bytes.contains(&b'\n') && !bytes.contains(&b'\r') {
+            let mut crlf = Vec::with_capacity(bytes.len());
+            for line in bytes.split_inclusive(|b| *b == b'\n') {
+                if let Some(text) = line.strip_suffix(b"\n") {
+                    crlf.extend_from_slice(text);
+                    crlf.extend_from_slice(b"\r\n");
+                } else {
+                    crlf.extend_from_slice(line);
+                }
+            }
+            if digest(&crlf).eq_ignore_ascii_case(expected) {
+                return;
+            }
+        }
+        coverage.files_mismatched += 1;
+        "changed"
+    } else {
+        coverage.files_missing += 1;
+        "missing"
+    };
+    if coverage.drift_samples.len() < 5 {
+        coverage.drift_samples.push(format!("{path:?} {reason}"));
+    }
+}
+
+fn verify_manifest_blobs(
+    root: &std::path::Path,
+    rows: &std::collections::BTreeMap<String, String>,
+    version: &str,
+    coverage: &mut SourceCoverageJs,
+) -> napi::Result<()> {
+    let head = coverage
+        .current_head
+        .clone()
+        .ok_or_else(|| napi::Error::from_reason("missing HEAD"))?;
+    let paths = rows.keys().map(String::as_str).collect();
+    let mut seen = std::collections::HashSet::new();
+    astria_analyze::risk::visit_commit_files(root, &head, &paths, |path, size, reader| {
+        if !astria_core::check_file_size(std::path::Path::new(path), size) {
+            return Ok(());
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        reader.read_to_end(&mut bytes)?;
+        check_manifest_entry(coverage, version, path, &rows[path], Some(&bytes), true);
+        seen.insert(path.to_owned());
+        Ok(())
+    })
+    .map_err(|err| napi::Error::from_reason(err.to_string()))?;
+    for (path, recorded) in rows {
+        if !seen.contains(path) {
+            check_manifest_entry(coverage, version, path, recorded, None, true);
+        }
+    }
+    Ok(())
 }
 
 #[napi]
@@ -1616,6 +1689,8 @@ pub fn affected_node(
         freshness: freshness.into(),
         seed: result.seed,
         seed_label: result.seed_label,
+        seed_file: astria_paths::relative_display(&result.seed_file, &root_str),
+        seed_line: result.seed_line.map(i64::from),
         total: result.total as i32,
         hits: result
             .hits

@@ -7,12 +7,20 @@ this file is the per-version summary.
 ## [Unreleased]
 
 - `risk` groups surviving callers across both revisions, puts the source
-  paths before declarations and separates coverage gaps by cause. Incomplete
-  coverage still gives an unknown score and exit code 1.
-- CLI and MCP `affected` now show the search scope and source status. MCP
+  paths before declarations and separates shared coverage gaps from the diff.
+  JSON schema 2 distinguishes complete, partial, unavailable and empty reviews.
+  Partial reviews have a null score and exit 0 locally. Use `--strict` in CI.
+  `merge-gate` and `prs` still reject unknown scores.
+- Git reviews reuse unchanged syntax facts, batch modified-file hunks and
+  bind calls using each revision's own project metadata. Rule version v22
+  updates TSX parsing and named imports. Run `astria update .` after upgrading.
+- A clean update can verify a new HEAD without republishing an unchanged
+  graph. Local merge gates verify the committed baseline separately from edits.
+- CLI and MCP `affected` show the target location, search scope and source
+  status. Ambiguous names return candidate IDs. MCP
   distinguishes recent observations from a current scan.
 - Repeated queries reuse the published file manifest and check current
-  content hashes. `setup` skips a redundant scan when the graph is fresh.
+  content hashes in parallel. Status shows the stage timings. `setup` skips a redundant scan when the graph is fresh.
 - `usage` reports local MCP trigger counts and median query and source-check
   times. The stale rate uses calls with a known status.
 

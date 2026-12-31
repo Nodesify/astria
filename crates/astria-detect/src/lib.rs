@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use astria_core::FileType;
 use astria_paths::normalize;
@@ -24,6 +25,8 @@ pub struct DetectResult {
     pub changed: Vec<FileEntry>,
     pub unchanged: Vec<FileEntry>,
     pub removed: Vec<FileEntry>,
+    pub discovery_milliseconds: u64,
+    pub read_hash_milliseconds: u64,
 }
 
 const DOC_EXTENSIONS: &[&str] = &[
@@ -42,6 +45,10 @@ const IMAGE_EXTENSIONS: &[&str] = &[".png", ".jpg", ".jpeg", ".gif", ".webp", ".
 // and the astria-extract transcription route consumes the same lists.
 
 pub fn classify_file(path: &Path) -> Option<FileType> {
+    classify(path, astria_core::languages::for_path(path).is_some())
+}
+
+fn classify(path: &Path, has_language: bool) -> Option<FileType> {
     // Manifests first: `go.mod` has a `.mod` extension, the rest `.toml`/
     // `.json`/`.xml` — none of which map to a language otherwise.
     if path
@@ -62,7 +69,7 @@ pub fn classify_file(path: &Path) -> Option<FileType> {
             return None;
         }
     }
-    if astria_core::languages::for_path(path).is_some() {
+    if has_language {
         return Some(FileType::Code);
     }
     let ext = path.extension()?.to_str()?.to_lowercase();
@@ -149,6 +156,8 @@ fn detect_against(
     let mut unchanged_files = Vec::new();
     let mut seen = HashSet::with_capacity(manifest.len());
 
+    let started = Instant::now();
+    let mut paths = Vec::with_capacity(manifest.len());
     let mut ignore_builder = ignore::WalkBuilder::new(root);
     ignore_builder
         .hidden(false)
@@ -158,6 +167,9 @@ fn detect_against(
         .filter_entry(|entry| {
             if entry.depth() == 0 || !entry.file_type().is_some_and(|t| t.is_dir()) {
                 return true;
+            }
+            if entry.depth() == 1 && entry.file_name() == ".astria" {
+                return false;
             }
             let dir = format!("{}/", entry.file_name().to_string_lossy());
             !astria_core::security::is_sensitive_path(&dir)
@@ -183,7 +195,6 @@ fn detect_against(
         let entry = entry.map_err(|error| {
             astria_core::AstriaError::Graph(format!("file discovery failed: {error}"))
         })?;
-        let path = entry.path();
         // Never follow a symlink. A repository chooses the target of a link
         // it ships, so reading through it would ingest a file from outside
         // the scanned tree — a host credential, for instance — under an
@@ -192,6 +203,73 @@ fn detect_against(
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
+        paths.push(entry.into_path());
+    }
+    let discovery_milliseconds = started.elapsed().as_millis() as u64;
+    let hashing = Instant::now();
+    // Always read the bytes, even on a repeat query. Bound concurrent reads
+    // of large media and keep the walker's order when joining the batches.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4)
+        .min(paths.len().div_ceil(32));
+    let batches = if workers <= 1 {
+        vec![read_files(root, &paths)?]
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = paths
+                .chunks(paths.len().div_ceil(workers))
+                .map(|chunk| scope.spawn(move || read_files(root, chunk)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|worker| {
+                    worker.join().map_err(|_| {
+                        astria_core::AstriaError::Graph("source hashing worker failed".into())
+                    })?
+                })
+                .collect::<astria_core::Result<Vec<_>>>()
+        })?
+    };
+
+    for (rel_str, entry) in batches.into_iter().flatten() {
+        match manifest.get_key_value(&rel_str) {
+            None => new_files.push(entry),
+            Some((key, stored)) => {
+                seen.insert(key);
+                if stored.content_hash == entry.content_hash {
+                    unchanged_files.push(entry);
+                } else {
+                    changed_files.push(entry);
+                }
+            }
+        }
+    }
+
+    let removed_files = manifest
+        .iter()
+        .filter(|(key, _)| !seen.contains(*key))
+        .map(|(_, entry)| entry.clone())
+        .collect();
+
+    let mut result = include_transcripts(
+        root,
+        DetectResult {
+            new: new_files,
+            changed: changed_files,
+            unchanged: unchanged_files,
+            removed: removed_files,
+            discovery_milliseconds,
+            read_hash_milliseconds: 0,
+        },
+    )?;
+    result.read_hash_milliseconds = hashing.elapsed().as_millis() as u64;
+    Ok(result)
+}
+
+fn read_files(root: &Path, paths: &[PathBuf]) -> astria_core::Result<Vec<(String, FileEntry)>> {
+    let mut entries = Vec::with_capacity(paths.len());
+    for path in paths {
         let relative = path.strip_prefix(root).unwrap_or(path);
         let rel_str = normalize(relative);
         if rel_str.starts_with(".astria/") {
@@ -208,7 +286,8 @@ fn detect_against(
         if astria_core::security::is_noise_path(&rel_str) {
             continue;
         }
-        let Some(file_type) = classify_file(path) else {
+        let selected_language = astria_core::languages::for_path(path);
+        let Some(file_type) = classify(path, selected_language.is_some()) else {
             continue;
         };
 
@@ -252,7 +331,6 @@ fn detect_against(
         }
 
         let mut hash = hash_bytes(&bytes);
-        let selected_language = astria_core::languages::for_path(path);
         if let Some(language) = selected_language {
             hash.push(':');
             hash.push_str(language.name);
@@ -268,34 +346,9 @@ fn detect_against(
             size_bytes,
         };
 
-        match manifest.get_key_value(&rel_str) {
-            None => new_files.push(entry),
-            Some((key, stored)) => {
-                seen.insert(key);
-                if stored.content_hash == entry.content_hash {
-                    unchanged_files.push(entry);
-                } else {
-                    changed_files.push(entry);
-                }
-            }
-        }
+        entries.push((rel_str, entry));
     }
-
-    let removed_files = manifest
-        .iter()
-        .filter(|(key, _)| !seen.contains(*key))
-        .map(|(_, entry)| entry.clone())
-        .collect();
-
-    include_transcripts(
-        root,
-        DetectResult {
-            new: new_files,
-            changed: changed_files,
-            unchanged: unchanged_files,
-            removed: removed_files,
-        },
-    )
+    Ok(entries)
 }
 
 fn include_transcripts(

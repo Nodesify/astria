@@ -20,7 +20,7 @@ pub struct PythonInferStats {
     pub receivers_resolved: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct MemberCall {
     var: String,
     method: String,
@@ -29,8 +29,8 @@ struct MemberCall {
 }
 
 /// Facts for one parsed Python file.
-#[derive(Debug, Default)]
-struct FileFacts {
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FileFacts {
     /// var -> class name, module-level singleton bindings that survive the
     /// rebinding guard.
     singletons: HashMap<String, String>,
@@ -87,10 +87,23 @@ fn run_with_parser(results: &mut [Extraction]) -> PythonInferStats {
         let Some(tree) = parser.parse(&source, None) else {
             continue;
         };
-        let mut collected = FileFacts::default();
-        collect_facts(tree.root_node(), &source, &mut collected);
-        facts.insert(ext.file_path.clone(), collected);
+        facts.insert(ext.file_path.clone(), collect(tree.root_node(), &source));
     }
+    resolve(results, facts)
+}
+
+#[cfg(feature = "lang-python")]
+pub(crate) fn collect(root: tree_sitter::Node<'_>, source: &[u8]) -> FileFacts {
+    let mut facts = FileFacts::default();
+    collect_facts(root, source, &mut facts);
+    facts
+}
+
+#[cfg(feature = "lang-python")]
+pub(crate) fn resolve(
+    results: &mut [Extraction],
+    facts: HashMap<std::path::PathBuf, FileFacts>,
+) -> PythonInferStats {
     if facts.is_empty() {
         return PythonInferStats::default();
     }

@@ -35,6 +35,28 @@ Astria compares `HEAD` with the Git index in memory. It leaves your working tree
 
 ## Read a review
 
+### Try a complete review
+
+In a new directory, use a Bash shell with Git and a configured commit author. This example changes a price calculation that one other function calls.
+
+```bash
+mkdir astria-demo && cd astria-demo
+git init -q
+printf '%s\n' 'function subtotal(price) { return price }' \
+  'function invoice(price) { return subtotal(price) }' > billing.js
+git add billing.js
+git commit -qm "Add invoice calculation"
+
+printf '%s\n' 'function subtotal(price) { return price * 0.9 }' \
+  'function invoice(price) { return subtotal(price) }' > billing.js
+git add billing.js
+astria risk --staged
+```
+
+Look for `subtotal` on line 1 and its direct caller `invoice` on line 2. Check whether every invoice should receive the discount. In this small repository the expected JSON status is `complete`. Run `astria risk --staged --json` to see the evidence for both revisions. An empty index diff gives `no-changes` and skips parsing.
+
+### Review a mixed change
+
 In a clone of [Astria](https://github.com/Nodesify/astria) with both commits available, review [the Rust parser fix](https://github.com/Nodesify/astria/commit/8e1b8af303fcb00cee44a288f0d9af49729aa57f).
 
 ```bash
@@ -47,8 +69,8 @@ The fix changed [`extract_callee_name`](https://github.com/Nodesify/astria/blob/
 - **Direct caller** [`walk_calls`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L1188-L1195) — The helper handles ordinary Rust calls.
 - **Indirect caller** [`walk_javascript_function`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/langs/javascript.rs#L244-L248) — The JavaScript branch of `walk_calls` uses `javascript_name`.
 
-:::caution[Incomplete coverage]
-This diff also changes the changelog, which is outside the structural analysis. Astria reports an unknown score and exits with code `1`. Use `--json` to inspect every finding and coverage gap.
+:::caution[Partial coverage]
+The changelog edit is outside the structural model. The report still lists callers, with `status: "partial"` and `score: null`. In JSON, `coverageIssues` describes gaps specific to the comparison and `baselineIssues` lists gaps shared by both revisions. Local review exits successfully for partial results. For CI, add [`--strict`](./reference/cli#review-results) to reject partial coverage.
 :::
 
 For a one-off review, you can stop here. The remaining workflows are optional.
@@ -65,7 +87,7 @@ astria query "where are sessions created"
 
 The first command creates `.astria/db.sqlite`, `.astria/graph.json` and `.astria/graph_report.md`. If you used `@nodesify/graphify`, this builds a new index from source. Use `.astriaignore` at the project root to exclude paths with Git ignore patterns.
 
-Take a node ID from a result and pass it to `astria explain <node-id>` or `astria affected <node-id>`. Open the cited lines to verify a relationship. See the [query reference](./reference/cli#querying) for flags and [compiler indexes](./reference/cli#compiler-indexes) for more precise call resolution.
+When several definitions share a name such as `run`, choose the candidate with the expected file and line. Copy its exact ID into `astria affected <node-id> --depth 1 --relation calls`. Confirm the target location in the response. An empty list means Astria found no direct calls to that definition in this index. Check source freshness, unresolved calls and runtime wiring before removing it. See the [query reference](./reference/cli#querying) for flags and [compiler indexes](./reference/cli#compiler-indexes) for more precise call resolution.
 
 ### Refresh after edits
 

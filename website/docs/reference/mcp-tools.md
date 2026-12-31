@@ -113,9 +113,9 @@ Shortest path between two nodes, with the relation of each hop.
 
 ### `affected`
 
-Find indexed consumers by following incoming impact relations (`calls`, `references`, `imports`, `imports_from`, `uses`, `depends_on`, `requires`, and `inherits` where a graph carries it). The `relation` argument accepts only these values. A file or class seed expands to every member nested under it, so callers of a method inside a class are reported too.
+Find indexed consumers by following incoming impact relations (`calls`, `references`, `imports`, `imports_from`, `uses`, `depends_on`, `requires`, `dispatch` and `inherits` where a graph carries them). The `relation` argument accepts only these values. A file or class seed expands to every member nested under it, so callers of a method inside a class are reported too.
 
-The response includes the requested depth, relation filter, seed, hit count and source freshness in text and `structuredContent`. A zero count covers only this scope. Runtime dependencies can be absent from the graph.
+An ambiguous name returns candidate IDs with locations. Repeat the request with the exact node ID. The response includes the requested depth, relation filter, seed, `seedFile`, `seedLine`, hit count and source freshness in text and `structuredContent`. A zero count covers only this scope. Runtime dependencies can be absent from the graph.
 
 For local graphs, `affected` and `repo_map` share recent source checks. A current check reports `checkMode: "current"`. If the graph generation matches a check less than 15 seconds old, the response gives `checkMode: "recent"`, `ageMilliseconds` and `lastCheck`. Current status is then `unknown`. Run `astria status` to verify. For a stale graph, run `astria update .` and repeat the query. Without a local source tree, `affected` reports an unavailable check.
 

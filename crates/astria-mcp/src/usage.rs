@@ -11,10 +11,10 @@ use serde_json::{json, Value};
 /// Neither the client's metadata nor graph contents belong in the log.
 pub fn record_call(db_path: &str, params: &Value, elapsed_ms: u128, result: &Value) {
     let tool = params["name"].as_str().unwrap_or_default();
-    let trigger = match params["_meta"]["io.nodesify.astria/trigger"].as_str() {
-        Some(value @ ("required" | "automatic" | "voluntary")) => value,
-        _ => "unknown",
-    };
+    let trigger = params["_meta"]["io.nodesify.astria/trigger"]
+        .as_str()
+        .filter(|value| matches!(*value, "required" | "automatic" | "voluntary"))
+        .unwrap_or("unknown");
     let content = &result["structuredContent"];
     let freshness = &content["freshness"];
     let mut fields = json!({"trigger": trigger, "failed": result["isError"] == true});
@@ -32,6 +32,16 @@ pub fn record_call(db_path: &str, params: &Value, elapsed_ms: u128, result: &Val
             fields["phase"] = json!(phase);
             fields["queryMs"] = json!(elapsed);
             fields["checkMs"] = json!(check);
+            for (key, field) in [
+                ("manifestMilliseconds", "manifestMs"),
+                ("discoveryMilliseconds", "discoveryMs"),
+                ("readHashMilliseconds", "readHashMs"),
+                ("artifactMilliseconds", "artifactMs"),
+            ] {
+                if let Some(ms) = freshness[key].as_u64() {
+                    fields[field] = json!(ms);
+                }
+            }
         }
     }
     record(db_path, tool, elapsed_ms, fields);

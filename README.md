@@ -39,8 +39,9 @@ astria risk --staged
 ```
 
 This compares both snapshots in memory without installing hooks or writing a
-persistent graph. Open the reported call sites and related tests. If coverage
-is incomplete, check the listed gaps before drawing conclusions. See the
+persistent graph. Open the reported call sites and related tests. Partial
+reviews list known gaps and leave the score unset. Use `--strict` for CI
+to fail on partial or unavailable coverage. See the
 [worked change review](packages/astria-cli/README.md#review-a-real-change).
 
 For a local index alone, run `astria run .`. This also builds a fresh `.astria/`

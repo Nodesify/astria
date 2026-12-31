@@ -103,7 +103,7 @@ program
   .option('--deep', 'Second extraction tier: LLM-linked cross-file concept edges, cached per file (requires a semantic backend)')
   .option('--no-deep', 'Disable concept linking in the saved policy')
   .option('--quiet', 'Suppress progress lines')
-  .option('--if-stale <minutes>', 'Skip when the graph was updated less than N minutes ago')
+  .option('--if-stale <minutes>', 'Skip a recent graph when its source and Git baseline are current')
   .option('--refresh-policy', 'Explicitly replace the saved indexing policy with the supplied options')
   .option('--llm-budget <n>', 'Maximum LLM tokens for an explicitly selected paid indexing policy')
   .action(async (path, opts, command) => {
@@ -176,7 +176,7 @@ program
 program
   .command('affected')
   .description('Find potential consumers of a symbol in the indexed graph')
-  .argument('<node>', 'Node ID, label, or source file path')
+  .argument('<node>', 'Exact node ID, unambiguous label, or source file path')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--depth <n>', 'Maximum hops to traverse', '2')
   .option('--relation <type>', 'Only follow one relation (e.g. calls, imports, uses)')
@@ -213,6 +213,7 @@ program
   .option('--base <ref>', 'Review changes from the merge base with this Git reference')
   .option('--head <ref>', 'Review this Git revision instead of the working tree')
   .option('--json', 'Emit machine-readable JSON')
+  .option('--strict', 'Fail on partial coverage as well as unavailable reviews')
   .action(riskCommand);
 
 const exportsCmd = program

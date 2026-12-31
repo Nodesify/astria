@@ -4,20 +4,31 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub fn artifacts_match(directory: &Path, generation: &str) -> bool {
+    // Validate the document without materializing the nodes and edges.
+    #[derive(Deserialize)]
+    struct Export {
+        _meta: Metadata,
+    }
+    #[derive(Deserialize)]
+    struct Metadata {
+        graph_generation: String,
+    }
     (|| -> Option<bool> {
         let sidecar = std::fs::read_to_string(directory.join("generation.txt")).ok()?;
+        if sidecar.trim() != generation {
+            return Some(false);
+        }
         let report = std::fs::read_to_string(directory.join("graph_report.md")).ok()?;
-        let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(directory.join("graph.json")).ok()?).ok()?;
-        Some(
-            sidecar.trim() == generation
-                && report
-                    .lines()
-                    .rev()
-                    .find(|line| line.starts_with("generation: "))
-                    == Some(format!("generation: {generation}").as_str())
-                && json.get("_meta")?.get("graph_generation")?.as_str()? == generation,
-        )
+        let stamp = report
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix("generation: "))?;
+        if stamp != generation {
+            return Some(false);
+        }
+        let document = std::fs::read_to_string(directory.join("graph.json")).ok()?;
+        let export: Export = serde_json::from_str(&document).ok()?;
+        Some(export._meta.graph_generation == generation)
     })()
     .unwrap_or(false)
 }
@@ -37,6 +48,10 @@ pub struct GraphFreshness {
     pub graph_built_at: Option<String>,
     pub stale_external_indexes: Vec<String>,
     pub check_milliseconds: u64,
+    pub manifest_milliseconds: u64,
+    pub discovery_milliseconds: u64,
+    pub read_hash_milliseconds: u64,
+    pub artifact_milliseconds: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_phase: Option<String>,
     pub error: Option<String>,
@@ -101,14 +116,13 @@ pub fn inspect_with_manifest(
             .unwrap_or_default(),
         ..Default::default()
     };
-    let detection = match manifest {
-        Some(snapshot) => snapshot
-            .entries(db)
-            .and_then(|entries| super::detect_against(root, entries)),
-        None => super::detect(root, db),
-    };
-    match detection {
+    let uncached = super::PublishedManifest::default();
+    let entries = manifest.unwrap_or(&uncached).entries(db);
+    result.manifest_milliseconds = started.elapsed().as_millis() as u64;
+    match entries.and_then(|entries| super::detect_against(root, entries)) {
         Ok(detected) => {
+            result.discovery_milliseconds = detected.discovery_milliseconds;
+            result.read_hash_milliseconds = detected.read_hash_milliseconds;
             result.check_phase = manifest.and_then(|m| check_phase(m, &detected));
             result.added = detected.new.len();
             result.modified = detected.changed.len();
@@ -130,12 +144,14 @@ pub fn inspect_with_manifest(
         Err(error) => result.error = Some(error.to_string()),
     }
     if artifacts {
+        let checking = std::time::Instant::now();
         result.artifacts_checked = true;
         let directory = root.join(".astria");
         let consistent = result
             .graph_generation
             .as_deref()
             .is_some_and(|generation| artifacts_match(&directory, generation));
+        result.artifact_milliseconds = checking.elapsed().as_millis() as u64;
         result.artifacts_consistent = Some(consistent);
         if !consistent && result.error.is_none() {
             result.status = "incomplete".into();

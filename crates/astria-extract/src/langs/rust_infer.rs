@@ -84,7 +84,11 @@ const WHOLE_FILE: (u32, u32) = (1, u32::MAX);
 
 impl<'a> RustModules<'a> {
     /// `None` for a corpus without Rust: nothing to resolve.
-    fn build(results: &'a [Extraction]) -> Option<Self> {
+    fn build(
+        results: &'a [Extraction],
+        manifests: &[(std::path::PathBuf, Option<String>)],
+        mut scopes_for: impl FnMut(&Path) -> FileScopes,
+    ) -> Option<Self> {
         let files: HashMap<String, &'a Extraction> = results
             .iter()
             .filter(|extraction| extraction.language == "Rust")
@@ -93,29 +97,22 @@ impl<'a> RustModules<'a> {
         if files.is_empty() {
             return None;
         }
-        let manifests = results.iter().filter(|extraction| {
-            extraction
-                .file_path
-                .file_name()
-                .is_some_and(|name| name == "Cargo.toml")
-        });
         let packages: HashSet<String> = manifests
-            .clone()
-            .filter_map(|manifest| manifest.file_path.parent().map(key))
+            .iter()
+            .filter_map(|(path, _)| path.parent().map(key))
             .collect();
-
         let mut crates: HashMap<String, Vec<String>> = HashMap::new();
-        for manifest in manifests {
-            let Some(name) = crate::manifest::read_crate_name(&manifest.file_path) else {
+        for (path, name) in manifests {
+            let Some(name) = name else {
                 continue;
             };
             // Other crates link a library; a binary's tree is its own.
             let root = ["lib.rs", "main.rs"].into_iter().find_map(|entry| {
-                let root = key(&manifest.file_path.parent()?.join("src").join(entry));
+                let root = key(&path.parent()?.join("src").join(entry));
                 files.contains_key(&root).then_some(root)
             });
             if let Some(root) = root {
-                crates.entry(crate_key(&name)).or_default().push(root);
+                crates.entry(crate_key(name)).or_default().push(root);
             }
         }
         let crates: HashMap<String, String> = crates
@@ -124,10 +121,6 @@ impl<'a> RustModules<'a> {
                 (roots.len() == 1).then(|| (name, roots.swap_remove(0)))
             })
             .collect();
-
-        let config = crate::langs::rust::config();
-        let mut parser = Parser::new();
-        let grammar = config.compiled_in && parser.set_language(&(config.language_fn)()).is_ok();
 
         let mut uses: HashMap<String, Vec<ScopedUse>> = HashMap::new();
         let mut inline: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
@@ -168,7 +161,7 @@ impl<'a> RustModules<'a> {
             if leaves.is_empty() && !qualified {
                 continue;
             }
-            let scopes = read_scopes(&extraction.file_path, grammar.then_some(&mut parser));
+            let scopes = scopes_for(&extraction.file_path);
             let names: Vec<ScopedUse> = leaves
                 .into_iter()
                 .map(|((name, path), line)| {
@@ -508,8 +501,35 @@ pub struct Stats {
 
 /// Bind the Rust paths the generic resolver left open.
 pub fn run(results: &mut [Extraction]) -> Stats {
+    let manifests: Vec<_> = results
+        .iter()
+        .filter(|ext| {
+            ext.file_path
+                .file_name()
+                .is_some_and(|name| name == "Cargo.toml")
+        })
+        .map(|ext| {
+            (
+                ext.file_path.clone(),
+                crate::manifest::read_crate_name(&ext.file_path),
+            )
+        })
+        .collect();
+    let config = crate::langs::rust::config();
+    let mut parser = Parser::new();
+    let grammar = config.compiled_in && parser.set_language(&(config.language_fn)()).is_ok();
+    resolve(results, &manifests, |path| {
+        read_scopes(path, grammar.then_some(&mut parser))
+    })
+}
+
+pub(crate) fn resolve(
+    results: &mut [Extraction],
+    manifests: &[(std::path::PathBuf, Option<String>)],
+    scopes_for: impl FnMut(&Path) -> FileScopes,
+) -> Stats {
     let mut stats = Stats::default();
-    let Some(modules) = RustModules::build(results) else {
+    let Some(modules) = RustModules::build(results, manifests, scopes_for) else {
         return stats;
     };
     // Decisions are collected against the index, then applied to the edges.
@@ -618,8 +638,8 @@ pub fn run(results: &mut [Extraction]) -> Stats {
 
 /// Where a file's `use` declarations are written, and its inline modules —
 /// the one thing about scope the flattened extraction does not record.
-#[derive(Default)]
-struct FileScopes {
+#[derive(Default, Clone)]
+pub(crate) struct FileScopes {
     /// By the line a `use` starts on: the lines of the scope around it, and
     /// whether it re-exports.
     uses: HashMap<u32, ((u32, u32), bool)>,
@@ -637,8 +657,12 @@ fn read_scopes(file: &Path, parser: Option<&mut Parser>) -> FileScopes {
     let Some(tree) = parser.parse(&source, None) else {
         return FileScopes::default();
     };
+    collect(tree.root_node())
+}
+
+pub(crate) fn collect(root: Node<'_>) -> FileScopes {
     let mut scopes = FileScopes::default();
-    scope_of(tree.root_node(), WHOLE_FILE, &mut scopes);
+    scope_of(root, WHOLE_FILE, &mut scopes);
     scopes
 }
 
@@ -740,8 +764,10 @@ fn join(dir: &str, name: &str) -> String {
 }
 
 fn parent_dir(path: &str) -> Option<&str> {
-    let (parent, _) = path.rsplit_once('/')?;
-    Some(parent)
+    if path.is_empty() {
+        return None;
+    }
+    Some(path.rsplit_once('/').map_or("", |(parent, _)| parent))
 }
 
 fn file_name(path: &str) -> &str {

@@ -5,8 +5,9 @@ mod render;
 mod snapshot;
 
 pub use render::render;
+pub use snapshot::visit_commit_files;
 
-use astria_core::Result;
+use astria_core::{AstriaError, Result};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -19,7 +20,26 @@ pub enum DiffScope {
     Range { base: String, head: String },
 }
 
-#[derive(Debug, Clone, Serialize)]
+impl DiffScope {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::WorkingTree => "working-tree",
+            Self::Staged => "staged",
+            Self::Range { .. } => "commit-range",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReviewStatus {
+    Complete,
+    Partial,
+    Unavailable,
+    NoChanges,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFile {
     pub status: String,
@@ -73,7 +93,7 @@ pub struct Consumer {
 
 // Classify at the point of detection. JSON carries each full diagnostic as
 // a string, while the human report groups it without parsing error text.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct CoverageIssue {
     #[serde(skip)]
@@ -91,6 +111,7 @@ impl CoverageIssue {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewReport {
     pub schema_version: u32,
+    pub status: ReviewStatus,
     /// Missing coverage has no numeric score: unknown is never zero.
     pub score: Option<u32>,
     pub level: String,
@@ -109,6 +130,7 @@ pub struct ReviewReport {
     pub test_consumers: usize,
     pub coverage_complete: bool,
     pub coverage_issues: Vec<CoverageIssue>,
+    pub baseline_issues: Vec<CoverageIssue>,
     pub unresolved_before: usize,
     pub unresolved_after: usize,
     pub files_indexed_before: usize,
@@ -134,19 +156,67 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
         _ => (head_now.clone(), head_now.clone(), head_now.clone()),
     };
     let changes = snapshot::changes(&root, scope, &base, &head)?;
+    if changes.is_empty() {
+        // A local diff can change while Git is enumerating untracked paths.
+        if !matches!(scope, DiffScope::Range { .. })
+            && (!snapshot::changes(&root, scope, &base, &head)?.is_empty()
+                || snapshot::resolve_commit(&root, "HEAD")? != head_now)
+        {
+            return Err(AstriaError::Graph(
+                "Changes appeared during review. Retry on a stable snapshot.".into(),
+            ));
+        }
+        return Ok(ReviewReport {
+            schema_version: 2,
+            status: ReviewStatus::NoChanges,
+            score: Some(0),
+            level: "low".into(),
+            scope: scope.name().into(),
+            before_identity: format!("git:{base}"),
+            after_identity: format!("git:{head}"),
+            base_commit: base,
+            requested_base_commit: requested_base,
+            head_commit: matches!(scope, DiffScope::Range { .. }).then_some(head),
+            changed_files: changes,
+            declarations: vec![],
+            consumers: vec![],
+            impacted: 0,
+            direct_consumers: 0,
+            inferred_consumers: 0,
+            test_consumers: 0,
+            coverage_complete: true,
+            coverage_issues: vec![],
+            baseline_issues: vec![],
+            unresolved_before: 0,
+            unresolved_after: 0,
+            files_indexed_before: 0,
+            files_indexed_after: 0,
+            indexing_ms: started.elapsed().as_millis() as u64,
+        });
+    }
     let before_sources = snapshot::load(&root, snapshot::Revision::Commit(&base))?;
-    let after_revision = || match scope {
+    let index;
+    let after_revision = match scope {
         DiffScope::Range { .. } => snapshot::Revision::Commit(&head),
-        DiffScope::Staged => snapshot::Revision::Index,
+        DiffScope::Staged => {
+            index = snapshot::index_entries(&root)?;
+            snapshot::Revision::Index(&index)
+        }
         DiffScope::WorkingTree => snapshot::Revision::WorkingTree,
     };
-    let after_sources = snapshot::load(&root, after_revision())?;
-    let before = impact::build(before_sources);
-    let after = impact::build(after_sources);
+    let after_sources = snapshot::load(&root, after_revision)?;
+    let mut patches = snapshot::hunks(&root, scope, &base, &head, &changes)?;
+    let (mut before, mut after) = impact::build_pair(before_sources, after_sources);
+    let old: BTreeSet<_> = std::mem::take(&mut before.issues).into_iter().collect();
+    let new: BTreeSet<_> = std::mem::take(&mut after.issues).into_iter().collect();
+    let baseline_issues: Vec<_> = old.intersection(&new).cloned().collect();
     let mut issues = Vec::new();
-    for (version, graph) in [("before", &before), ("after", &after)] {
+    for (version, gaps) in [
+        ("before", old.difference(&new)),
+        ("after", new.difference(&old)),
+    ] {
         issues.extend(
-            graph.issues.iter().map(|issue| {
+            gaps.map(|issue| {
                 CoverageIssue::new(issue.group, format!("{version}: {}", issue.message))
             }),
         );
@@ -155,7 +225,12 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
     let mut old_seeds = BTreeSet::new();
     let mut new_seeds = BTreeSet::new();
     for change in &changes {
-        let (old_hunks, new_hunks) = snapshot::hunks(&root, scope, &base, &head, change)?;
+        let (old_hunks, new_hunks) = change
+            .old_path
+            .as_ref()
+            .filter(|_| change.status == "M")
+            .and_then(|path| patches.remove(path))
+            .unwrap_or_default();
         let no_hunks = old_hunks.is_empty() && new_hunks.is_empty();
         let moved = change.old_path != change.new_path;
         for (graph, path, hunks, seeds, version, other) in [
@@ -220,6 +295,8 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             }
         }
     }
+    issues.extend(before.unresolved_calls(&old_seeds, "before"));
+    issues.extend(after.unresolved_calls(&new_seeds, "after"));
     let mut consumers = before.consumers(&old_seeds, "before", &after);
     consumers.extend(after.consumers(&new_seeds, "after", &after));
     consumers.sort_by(|a, b| {
@@ -236,23 +313,34 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
             .then_with(|| a.line.cmp(&b.line))
             .then_with(|| a.snapshot.cmp(&b.snapshot))
     });
-    // Detect concurrent source/index changes rather than certify a mixed snapshot.
+    let mut unstable = false;
+    // Certify the paths as well as their source contents.
     if !matches!(scope, DiffScope::Range { .. }) {
-        let verified = snapshot::load(&root, after_revision())?;
-        if verified.identity != after.identity
+        // Index entries already identify every immutable blob by its Git
+        // object ID. Only a working-tree review needs to read the bytes again.
+        let (changed, errors) = if let snapshot::Revision::Index(staged) = after_revision {
+            (snapshot::index_entries(&root)? != staged, Vec::new())
+        } else {
+            let verified = snapshot::load(&root, after_revision)?;
+            (verified.identity != after.identity, verified.issues)
+        };
+        if changed
+            || snapshot::changes(&root, scope, &base, &head)? != changes
             || snapshot::resolve_commit(&root, "HEAD")? != head_now
         {
+            unstable = true;
             issues.push(CoverageIssue::new(
                 "Snapshot changed",
                 "Source, index or HEAD changed during review. Rerun on a stable snapshot.".into(),
             ));
         }
-        issues.extend(
-            verified
-                .issues
-                .into_iter()
-                .map(|s| CoverageIssue::new("Snapshot verification", format!("verification: {s}"))),
-        );
+        for error in errors {
+            let gap = CoverageIssue::new("Unavailable source", error.clone());
+            if !new.contains(&gap) {
+                unstable = true;
+                issues.push(CoverageIssue::new("Snapshot verification", error));
+            }
+        }
     }
     issues.sort();
     issues.dedup();
@@ -268,15 +356,24 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
     let direct = unique_count(&|c| c.depth == 1);
     let inferred = unique_count(&|c| c.evidence == "INFERRED");
     let tests = unique_count(&|c| c.is_test);
-    let complete = issues.is_empty();
+    let complete = issues.is_empty() && baseline_issues.is_empty();
+    let status = if unstable || declarations.is_empty() {
+        ReviewStatus::Unavailable
+    } else if complete {
+        ReviewStatus::Complete
+    } else {
+        ReviewStatus::Partial
+    };
     let changed_count = declarations
         .iter()
         .map(|d| (&d.file, &d.id))
         .collect::<BTreeSet<_>>()
         .len();
-    let score = complete.then(|| (changed_count.saturating_mul(2) + impacted).min(100) as u32);
+    let score = (status == ReviewStatus::Complete)
+        .then(|| (changed_count.saturating_mul(2) + impacted).min(100) as u32);
     Ok(ReviewReport {
-        schema_version: 1,
+        schema_version: 2,
+        status,
         score,
         level: score
             .map_or("unknown", |v| {
@@ -289,12 +386,7 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
                 }
             })
             .into(),
-        scope: match scope {
-            DiffScope::WorkingTree => "working-tree",
-            DiffScope::Staged => "staged",
-            DiffScope::Range { .. } => "commit-range",
-        }
-        .into(),
+        scope: scope.name().into(),
         base_commit: base,
         requested_base_commit: requested_base,
         head_commit: matches!(scope, DiffScope::Range { .. }).then_some(head),
@@ -307,8 +399,9 @@ pub fn review(root: &Path, scope: &DiffScope) -> Result<ReviewReport> {
         direct_consumers: direct,
         inferred_consumers: inferred,
         test_consumers: tests,
-        coverage_complete: complete,
+        coverage_complete: status == ReviewStatus::Complete,
         coverage_issues: issues,
+        baseline_issues,
         unresolved_before: before.unresolved_edges,
         unresolved_after: after.unresolved_edges,
         files_indexed_before: before.files_indexed,
