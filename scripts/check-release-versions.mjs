@@ -9,8 +9,8 @@
  *
  * Checked: packages/astria-cli/package.json, its seven optionalDependencies,
  * the seven packages/astria-cli/npm/* manifests, .claude-plugin/plugin.json,
- * both marketplace version declarations, server.json (name, version, npm
- * identifier) and the lockfile's CLI entry.
+ * both marketplace version declarations, server.json (name, version, description
+ * length, npm identifier) and the lockfile's CLI entry.
  *
  * Usage: node scripts/check-release-versions.mjs [--root <dir>]
  */
@@ -68,6 +68,10 @@ if (!pkg) {
   // immutable: a mismatch is only discoverable after publish.
   const server = readJson('server.json');
   if (server) {
+    // The MCP Registry caps descriptions at 100 Unicode code points.
+    if (typeof server.description === 'string' && [...server.description].length > 100) {
+      fail('server.json description exceeds the MCP Registry limit of 100 characters');
+    }
     if (server.version !== version) fail(`server.json version ${server.version} != package.json version ${version}`);
     if (server.name !== pkg.mcpName) fail(`server.json name ${server.name} != package.json mcpName ${pkg.mcpName}`);
     const npm = (server.packages || []).find((candidate) => candidate.registryType === 'npm');
