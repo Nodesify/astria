@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "postinstall": "patch-package --error-on-fail",
     "docusaurus": "docusaurus",
     "start": "docusaurus start",
     "build": "docusaurus build",
@@ -19,13 +20,12 @@
     "@docusaurus/preset-classic": "^3.7.0",
     "@docusaurus/theme-mermaid": "^3.10.2",
     "@easyops-cn/docusaurus-search-local": "^0.55.3",
-    "@fontsource-variable/dm-sans": "^5.3.1",
-    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/host-grotesk": "^5.3.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
-    "@fontsource-variable/space-grotesk": "^5.3.1",
     "@mdx-js/react": "^3.0.0",
     "clsx": "^2.0.0",
     "docusaurus-plugin-llms": "^0.6.1",
+    "patch-package": "8.0.1",
     "prism-react-renderer": "^2.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -43,13 +43,17 @@
     ]
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "overrides": {
     "serialize-javascript": "^7.1.4",
     "tinypool": "^2.2.0",
     "yaml": "^2.8.3",
-    "minimatch@>=7.0.0 <11.0.1": "11.0.10",
+    "minimatch@>=7.0.0 <11.0.1": "11.0.31",
+    "css-what": "^8.1.0",
+    "domutils": "4.1.2",
+    "parse5": "^8.1.1",
+    "html-minifier-terser": "npm:html-minifier@^5.8.3",
     "websocket-driver": "^0.8.3",
     "sockjs": {
       "uuid": "^11.1.1"

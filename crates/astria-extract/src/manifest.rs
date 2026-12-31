@@ -25,9 +25,11 @@ fn pkg_id(name: &str) -> String {
 
 /// Read `package.name` from a Cargo.toml file, if it parses.
 pub(crate) fn read_crate_name(cargo_toml: &Path) -> Option<String> {
-    std::fs::read_to_string(cargo_toml)
-        .ok()?
-        .parse::<toml::Table>()
+    crate_name(&std::fs::read_to_string(cargo_toml).ok()?)
+}
+
+pub(crate) fn crate_name(text: &str) -> Option<String> {
+    text.parse::<toml::Table>()
         .ok()?
         .get("package")?
         .get("name")?

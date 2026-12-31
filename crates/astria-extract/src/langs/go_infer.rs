@@ -34,7 +34,7 @@ pub struct GoInferStats {
     pub receivers_resolved: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct GoInterface {
     name: String,
     line: u32,
@@ -42,7 +42,7 @@ struct GoInterface {
     methods: Vec<(String, u32)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct GoMethod {
     /// Receiver type, `*` and package qualifiers stripped.
     type_name: String,
@@ -50,7 +50,7 @@ struct GoMethod {
     line: u32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct GoBinding {
     var: String,
     type_name: String,
@@ -59,7 +59,7 @@ struct GoBinding {
     scope: Range<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct GoMemberCall {
     var: String,
     method: String,
@@ -68,8 +68,8 @@ struct GoMemberCall {
 }
 
 /// Collected facts for one parsed Go file.
-#[derive(Debug, Default)]
-struct FileFacts {
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FileFacts {
     interfaces: Vec<GoInterface>,
     methods: Vec<GoMethod>,
     structs: Vec<String>,
@@ -110,15 +110,24 @@ fn run_with_parser(results: &mut [Extraction], root: &Path) -> GoInferStats {
         let Some(tree) = parser.parse(&source, None) else {
             continue;
         };
-        let mut collected = FileFacts::default();
-        collect_facts(
-            tree.root_node(),
-            &source,
-            tree.root_node().byte_range(),
-            &mut collected,
-        );
-        facts.insert(ext.file_path.clone(), collected);
+        facts.insert(ext.file_path.clone(), collect(tree.root_node(), &source));
     }
+    resolve(results, root, facts)
+}
+
+#[cfg(feature = "lang-go")]
+pub(crate) fn collect(root: tree_sitter::Node<'_>, source: &[u8]) -> FileFacts {
+    let mut facts = FileFacts::default();
+    collect_facts(root, source, root.byte_range(), &mut facts);
+    facts
+}
+
+#[cfg(feature = "lang-go")]
+pub(crate) fn resolve(
+    results: &mut [Extraction],
+    root: &Path,
+    facts: HashMap<PathBuf, FileFacts>,
+) -> GoInferStats {
     if facts.is_empty() {
         return GoInferStats::default();
     }

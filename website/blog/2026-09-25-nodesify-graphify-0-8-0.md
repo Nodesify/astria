@@ -5,7 +5,14 @@ authors: [nodesify]
 tags: [release]
 ---
 
-**0.8.0** is out — `npm install -g @nodesify/graphify`. The graph now exports itself as documentation, adds a local semantic layer, and keeps learning from how you use it.
+:::note Using Astria 2.0
+This is a historical release note. The old npm package has been unpublished.
+Install with `npm install -g @nodesify/astria` and run `astria run .` to index
+the current source. Version 2.0 has no `migrate` command.
+See [Getting started](/docs/getting-started) for current instructions.
+:::
+
+**0.8.0** was released as `@nodesify/graphify`. The graph now exports itself as documentation, adds a local semantic layer, and keeps learning from how you use it.
 
 <!-- truncate -->
 

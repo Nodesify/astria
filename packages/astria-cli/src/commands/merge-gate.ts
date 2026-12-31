@@ -11,8 +11,8 @@
 import { execFileSync } from 'child_process';
 import { existsSync } from 'fs';
 import { join } from 'path';
-import { graphBuildInfo, healthReport, verifySourceCommit } from '../native';
-import { changeReview, ChangeReview } from './change-review';
+import { graphBuildInfo, healthReport, verifyReviewBase, verifySourceCommit } from '../native';
+import { changeReview, ChangeReview, coverageGaps } from './change-review';
 
 const BOLD = '\x1b[1m';
 const GREEN = '\x1b[32m';
@@ -80,6 +80,7 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
 
     const checks: Check[] = [];
     let review: ChangeReview | null = null;
+    let verifiedHead: string | null = null;
     const dbPath = join(opts.graph, '.astria', 'db.sqlite');
 
     // 1. The graph exists and carries build provenance.
@@ -139,10 +140,8 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
           : `graph was extracted with ${builtWith ?? 'an unknown version'} but this build extracts with ${currentRules ?? '?'} — run 'astria update .' to re-extract changed files`,
       });
 
-      // Coverage: the HEAD recorded at publication must equal the current
-      // HEAD, and every manifest file must still hash to the content the
-      // graph was built from. A publish timestamp alone only proved the
-      // build happened LATER — never that it saw the commit.
+      // Local edits are the subject of review. Compare the graph with HEAD
+      // blobs, leaving the index and working tree for the diff engine.
       if (gitStatus.error !== null) {
         checks.push({
           name: 'graph-covers-head',
@@ -151,7 +150,8 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
         });
       } else if (gitStatus.inside) {
         try {
-          const coverage = verifySourceCommit(opts.graph);
+          const coverage = opts.base ? verifySourceCommit(opts.graph) : verifyReviewBase(opts.graph);
+          if (coverage.coversHead) verifiedHead = coverage.currentHead;
           const samples = coverage.driftSamples.length > 0
             ? ` (${coverage.driftSamples.join('; ')})`
             : '';
@@ -195,19 +195,24 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
       } else if (!gitStatus.inside) {
         checks.push({
           name: 'diff-risk',
-          passed: true,
-          detail: 'skipped — not a git repository (risk requires a diff to score)',
+          passed: !(opts.staged || opts.base || opts.head),
+          detail: opts.staged || opts.base || opts.head
+            ? 'the requested review requires a Git repository'
+            : 'skipped — not a git repository (risk requires a diff to score)',
         });
       } else {
         try {
           review = changeReview(opts);
+          if (!opts.base && verifiedHead && review.baseCommit !== verifiedHead) {
+            throw new Error('HEAD changed after baseline verification. Retry on a stable revision.');
+          }
           const riskPassed = review.coverageComplete && review.score !== null && (maxRisk === undefined || review.score <= maxRisk);
           checks.push({
             name: 'diff-risk',
             passed: riskPassed,
             detail: review.coverageComplete
               ? `change risk ${review.score}/100 (${maxRisk === undefined ? 'advisory' : 'ceiling ' + maxRisk}); ${review.impacted} surviving consumers, ${review.directConsumers} direct, ${review.testConsumers} tests; base ${review.baseCommit}, head ${review.headCommit ?? review.afterIdentity}`
-              : `coverage incomplete — risk is unknown: ${review.coverageIssues.slice(0, 5).join('; ')}`,
+              : `coverage incomplete — risk is unknown: ${coverageGaps(review).slice(0, 5).join('; ')}`,
           });
         } catch (e: any) {
           checks.push({

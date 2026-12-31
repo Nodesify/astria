@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     degree_centrality REAL
 );
 CREATE INDEX IF NOT EXISTS idx_nodes_file ON nodes(source_file);
+CREATE INDEX IF NOT EXISTS idx_nodes_label_nocase ON nodes(label COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_nodes_community ON nodes(community);
 
 CREATE TABLE IF NOT EXISTS edges (

@@ -3,8 +3,8 @@
 // importers, inheritors, users) outward from a seed node.
 // Ported from upstream astria v8 affected.py.
 
-use rusqlite::Connection;
-use std::collections::{HashMap, HashSet, VecDeque};
+use rusqlite::{Connection, OptionalExtension};
+use std::collections::{HashSet, VecDeque};
 
 use astria_core::AstriaError;
 
@@ -12,7 +12,7 @@ use astria_core::AstriaError;
 /// (contains/method) are used only for the member-seed hop, not for
 /// blast-radius expansion — a class containing a method is not "affected"
 /// by it in the way a caller is.
-const IMPACT_RELATIONS: &[&str] = &[
+pub(crate) const IMPACT_RELATIONS: &[&str] = &[
     "calls",
     "references",
     "imports",
@@ -21,6 +21,7 @@ const IMPACT_RELATIONS: &[&str] = &[
     "uses",
     "depends_on",
     "requires",
+    "dispatch",
 ];
 
 #[derive(Debug, Clone)]
@@ -41,287 +42,212 @@ pub struct AffectedHit {
 pub struct AffectedResult {
     pub seed: String,
     pub seed_label: String,
+    pub seed_file: String,
+    pub seed_line: Option<u32>,
     pub total: usize,
     pub hits: Vec<AffectedHit>,
 }
 
-struct NodeInfo {
+struct Seed {
+    id: String,
     label: String,
-    source_file: String,
+    file: String,
+    line: Option<u32>,
+    stub: bool,
 }
 
-/// Resolve a user-supplied query to a node id.
-/// Order: exact id → exact label → bare name (label without `()`/leading `.`)
-/// → unique case-insensitive label → unique source-file suffix match.
-/// A stub never wins over a real definition sharing the name: stubs are
-/// speculative (unresolved edge targets, markdown identifiers), and one
-/// shadowing a code symbol makes `affected` report a false empty radius.
-fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<String> {
-    let bare = query
-        .trim_start_matches('.')
-        .trim_end_matches("()")
-        .to_lowercase();
-
-    let exact: Option<String> = db
-        .query_row(
-            "SELECT id FROM nodes WHERE id = ?1",
-            rusqlite::params![query],
-            |r| r.get(0),
-        )
-        .ok();
-    if let Some(id) = exact {
-        let is_stub: bool = db
-            .query_row(
-                "SELECT file_type = 'stub' FROM nodes WHERE id = ?1",
-                rusqlite::params![id],
-                |r| r.get(0),
-            )
-            .unwrap_or(false);
-        if !is_stub {
-            return Ok(id);
-        }
-        if let Some(better) = prefer_non_stub(db, &bare) {
-            return Ok(better);
-        }
-        return Ok(id);
+impl Seed {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            label: row.get(1)?,
+            file: row.get(2)?,
+            line: row.get(3)?,
+            stub: row.get(4)?,
+        })
     }
+}
 
-    let exact_label: Option<String> = db
-        .query_row(
-            "SELECT id FROM nodes WHERE label = ?1 LIMIT 2",
-            rusqlite::params![query],
-            |r| r.get(0),
-        )
-        .ok();
-    if let Some(id) = exact_label {
-        return Ok(id);
-    }
-
-    // Method labels look like ".foo()" — accept the bare name too. Prefer
-    // non-stub matches (ORDER BY puts stubs last); falls back to a stub when
-    // it is the only owner of the name.
-    let bare_hit: Option<String> = prefer_non_stub(db, &bare);
-    if let Some(id) = bare_hit {
-        return Ok(id);
-    }
-
-    let lower = query.to_lowercase();
-    let mut stmt = db.prepare("SELECT id, source_file FROM nodes WHERE lower(label) = ?1")?;
-    let candidates: Vec<(String, String)> = stmt
-        .query_map(rusqlite::params![lower], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-    match candidates.len() {
-        1 => return Ok(candidates[0].0.clone()),
-        n if n > 1 => {
-            return Err(AstriaError::Graph(format!(
-                "ambiguous node '{query}' — {n} nodes share that label; use one of: {}",
-                describe_candidates(&candidates)
+fn unique(query: &str, mut choices: Vec<Seed>) -> astria_core::Result<Seed> {
+    match choices.len() {
+        0 => Err(AstriaError::Graph(format!("node not found: '{query}'"))),
+        1 => Ok(choices.swap_remove(0)),
+        count => {
+            let options = choices
+                .iter()
+                .take(20)
+                .map(|node| {
+                    let file = &node.file;
+                    let line = node.line.map(|n| format!(":{n}")).unwrap_or_default();
+                    format!("{} ({file}{line})", node.id)
+                })
+                .collect::<Vec<_>>();
+            let shown = options.len();
+            Err(AstriaError::Graph(format!(
+                "ambiguous node '{query}' — showing {shown} of {count} candidates. Use an exact node ID: {}",
+                options.join(", ")
             )))
         }
-        _ => {}
-    }
-
-    // Source-file suffix: "src/lib.rs" or "lib.rs" should find the file node.
-    // `_` matches any one character in LIKE; in a path it is itself, or
-    // `astria_core/src/lib.rs` also named `astria-core/src/lib.rs`.
-    let forward = query.replace('\\', "/");
-    let escaped = forward
-        .trim_start_matches('/')
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    let suffix = format!("%{escaped}");
-    let mut stmt =
-        db.prepare("SELECT id, source_file FROM nodes WHERE source_file LIKE ?1 ESCAPE '\\'")?;
-    let candidates: Vec<(String, String)> = stmt
-        .query_map(rusqlite::params![suffix], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-    // A path names a file, not "every node in it": a real file holds its own
-    // node beside all of its symbols. File nodes have single-segment ids,
-    // definitions are `file::symbol`.
-    let ids = candidates.iter();
-    let mut files = ids.filter(|(id, _)| !id.contains("::"));
-    match (candidates.as_slice(), files.next(), files.next()) {
-        ([only], ..) => Ok(only.0.clone()),
-        (_, Some(file), None) => Ok(file.0.clone()),
-        ([], ..) => Err(AstriaError::Graph(format!("node not found: '{query}'"))),
-        _ => Err(AstriaError::Graph(format!(
-            "ambiguous path '{query}' — {} nodes match; use one of: {}",
-            candidates.len(),
-            describe_candidates(&candidates)
-        ))),
     }
 }
 
-/// Among all nodes sharing a bare name, pick a real definition over a stub.
-fn prefer_non_stub(db: &Connection, bare: &str) -> Option<String> {
-    astria_core::db::prefer_non_stub_id(db, bare)
+fn by_id(db: &Connection, id: &str) -> rusqlite::Result<Option<Seed>> {
+    db.query_row(
+        "SELECT id, label, source_file, source_line, file_type = 'stub' FROM nodes WHERE id = ?1",
+        [id],
+        Seed::read,
+    )
+    .optional()
 }
 
-/// Render ambiguous matches as actionable `id (file)` options so an agent
-/// can retry with an exact id instead of exploring.
-fn describe_candidates(candidates: &[(String, String)]) -> String {
-    candidates
-        .iter()
-        .take(5)
-        .map(|(id, file)| {
-            if file.is_empty() {
-                id.clone()
-            } else {
-                format!("{id} ({file})")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+fn named(db: &Connection, bare: &str) -> rusqlite::Result<Vec<Seed>> {
+    db.prepare_cached(
+        "SELECT id, label, source_file, source_line, file_type = 'stub' FROM nodes
+         WHERE label COLLATE NOCASE IN (?1, ?1 || '()', '.' || ?1, '.' || ?1 || '()')
+         ORDER BY id",
+    )?
+    .query_map([bare], Seed::read)?
+    .collect()
 }
 
-/// Compute the blast radius of `query`: everything that references it,
-/// directly or transitively, up to `depth` hops. `relation_filter`
-/// restricts traversal to a single relation (e.g. "calls").
+/// A stub can own the bare ID. Resolve real definitions before considering
+/// that stub, and require uniqueness within the best matching tier.
+fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<Seed> {
+    let exact = match by_id(db, query)? {
+        Some(node) if !node.stub => return Ok(node),
+        other => other,
+    };
+    let bare = query.trim_start_matches('.').trim_end_matches("()");
+    let mut candidates = named(db, bare)?;
+    let rank = |n: &Seed| {
+        (
+            n.stub,
+            n.label != query,
+            n.label.trim_start_matches('.').trim_end_matches("()") != bare,
+        )
+    };
+    if let Some(best) = candidates.iter().map(rank).min() {
+        candidates.retain(|n| rank(n) == best);
+        return unique(query, candidates);
+    }
+    if let Some(stub) = exact {
+        return Ok(stub);
+    }
+
+    let path = query.replace('\\', "/");
+    let path = path.trim_start_matches('/');
+    let suffix = format!("%/{}", path.replace('%', "\\%").replace('_', "\\_"));
+    let mut files = db
+        .prepare(
+            "SELECT id, label, source_file, source_line, file_type = 'stub' FROM nodes
+         WHERE source_file = ?1 OR source_file LIKE ?2 ESCAPE '\\' ORDER BY id",
+        )?
+        .query_map([path, &suffix], Seed::read)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if files.iter().any(|n| !n.id.contains("::")) {
+        files.retain(|n| !n.id.contains("::"));
+    }
+    unique(query, files)
+}
+
+/// A shared stub cannot identify which of several same-named methods was called.
+fn unique_stub(db: &Connection, seed: &Seed) -> rusqlite::Result<Option<String>> {
+    let Some((_, bare)) = seed.id.rsplit_once("::") else {
+        return Ok(None);
+    };
+    if !by_id(db, bare)?.is_some_and(|n| n.stub) {
+        return Ok(None);
+    }
+    let mut definitions = named(db, bare)?.into_iter().filter(|n| !n.stub);
+    let only = definitions.next().is_some_and(|n| n.id == seed.id) && definitions.next().is_none();
+    Ok(only.then(|| bare.to_owned()))
+}
+
+/// Traverse only the requested frontier. Both membership and reverse
+/// lookups use the existing source/target indexes in the reader's snapshot.
 pub fn affected(
     db: &Connection,
     query: &str,
     depth: u32,
     relation_filter: Option<&str>,
 ) -> astria_core::Result<AffectedResult> {
+    if let Some(filter) = relation_filter {
+        if !IMPACT_RELATIONS.contains(&filter) {
+            return Err(AstriaError::Graph(format!(
+                "unsupported relation '{filter}' — allowed: {}",
+                IMPACT_RELATIONS.join(", ")
+            )));
+        }
+    }
     let seed = resolve_seed(db, query)?;
-
-    let mut nodes: HashMap<String, NodeInfo> = HashMap::new();
-    {
-        let mut stmt = db.prepare("SELECT id, label, source_file FROM nodes")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                NodeInfo {
-                    label: r.get::<_, String>(1)?,
-                    source_file: r.get::<_, String>(2)?,
-                },
-            ))
-        })?;
-        for (id, info) in rows.flatten() {
-            nodes.insert(id, info);
-        }
-    }
-
-    let allowed: HashSet<&str> = match relation_filter {
-        Some(f) => {
-            let set: HashSet<&str> = IMPACT_RELATIONS.iter().copied().collect();
-            if !set.contains(f) {
-                return Err(AstriaError::Graph(format!(
-                    "unsupported relation '{f}' — allowed: {}",
-                    IMPACT_RELATIONS.join(", ")
-                )));
-            }
-            [f].into_iter().collect()
-        }
-        None => IMPACT_RELATIONS.iter().copied().collect(),
-    };
-
-    // Reverse adjacency: target → [(source, relation, provenance, edge
-    // source_file)]. Built once so the BFS is O(V + E) instead of rescanning
-    // every edge per frontier node.
-    let mut incoming: HashMap<String, Vec<(String, String, String, String)>> = HashMap::new();
-    // Membership edges (parent --contains/method--> member), for the seed
-    // expansion below.
-    let mut members_of: HashMap<String, Vec<String>> = HashMap::new();
-    {
-        let mut stmt =
-            db.prepare("SELECT source, target, relation, confidence, source_file FROM edges")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?;
-        for (src, tgt, rel, prov, via) in rows.flatten() {
-            if rel == "contains" || rel == "method" {
-                members_of.entry(src.clone()).or_default().push(tgt.clone());
-            }
-            incoming.entry(tgt).or_default().push((src, rel, prov, via));
-        }
-    }
-
-    let seed_label = nodes
-        .get(&seed)
-        .map(|n| n.label.clone())
-        .unwrap_or_else(|| seed.clone());
-
-    // Seed set: the node itself, every member nested under it, and its
-    // bare-name alias — call edges land on bare stub ids ("load_graph_db"),
-    // while definitions have qualified ids ("src_pipeline::load_graph_db").
-    let mut visited: HashSet<String> = HashSet::new();
-    visited.insert(seed.clone());
-    let mut frontier: VecDeque<(String, u32)> = VecDeque::new();
-    frontier.push_back((seed.clone(), 0));
-
-    if let Some(bare) = seed.rsplit("::").next() {
-        if bare != seed && nodes.contains_key(bare) {
-            visited.insert(bare.to_string());
-            frontier.push_back((bare.to_string(), 0));
-        }
-    }
-
-    // Members are seeded transitively: a file holds a class, the class
-    // holds its methods, and callers bind to the method — so a class's
-    // members are found from a file seed too, not just the file's own.
-    let mut member_queue: VecDeque<String> = VecDeque::new();
-    member_queue.push_back(seed.clone());
-    while let Some(parent) = member_queue.pop_front() {
-        for member in members_of.get(&parent).into_iter().flatten() {
-            if visited.insert(member.clone()) {
-                member_queue.push_back(member.clone());
-                frontier.push_back((member.clone(), 0));
+    let mut visited = HashSet::from([seed.id.clone()]);
+    let mut frontier = VecDeque::from([(seed.id.clone(), 0)]);
+    let mut stub_alias = None;
+    if depth > 0 {
+        let mut members = db.prepare_cached(
+            "SELECT target FROM edges WHERE source = ?1 AND relation IN ('contains','method')",
+        )?;
+        let mut parents = VecDeque::from([seed.id.clone()]);
+        while let Some(parent) = parents.pop_front() {
+            for row in members.query_map([parent], |r| r.get::<_, String>(0))? {
+                let member = row?;
+                if visited.insert(member.clone()) {
+                    parents.push_back(member.clone());
+                    frontier.push_back((member, 0));
+                }
             }
         }
+        stub_alias = unique_stub(db, &seed)?;
+        if let Some(stub) = stub_alias.clone() {
+            visited.insert(stub.clone());
+            frontier.push_back((stub, 0));
+        }
     }
 
-    let mut hits: Vec<AffectedHit> = Vec::new();
+    let mut incoming = db.prepare_cached(
+        "SELECT e.source, n.label, e.relation, e.confidence,
+                COALESCE(NULLIF(e.source_file, ''), n.source_file)
+         FROM edges e JOIN nodes n ON n.id=e.source
+         WHERE e.target = ?1 AND (?2 IS NULL OR e.relation = ?2) ORDER BY e.id",
+    )?;
+    let mut hits = Vec::new();
     while let Some((current, d)) = frontier.pop_front() {
         if d >= depth {
             continue;
         }
-        let empty = Vec::new();
-        for (src, rel, prov, via) in incoming.get(&current).unwrap_or(&empty) {
-            if !allowed.contains(rel.as_str()) || !visited.insert(src.clone()) {
+        let mut rows = incoming.query(rusqlite::params![current, relation_filter])?;
+        while let Some(row) = rows.next()? {
+            let relation: String = row.get(2)?;
+            if !IMPACT_RELATIONS.contains(&relation.as_str()) {
                 continue;
             }
-            let label = nodes
-                .get(src)
-                .map(|n| n.label.clone())
-                .unwrap_or_else(|| src.clone());
-            let via_file = if via.is_empty() {
-                nodes
-                    .get(src)
-                    .map(|n| n.source_file.clone())
-                    .unwrap_or_default()
-            } else {
-                via.clone()
-            };
+            let id: String = row.get(0)?;
+            if !visited.insert(id.clone()) {
+                continue;
+            }
+            if d + 1 < depth {
+                frontier.push_back((id.clone(), d + 1));
+            }
+            let mut provenance: String = row.get(3)?;
+            if stub_alias.as_ref() == Some(&current) {
+                provenance = "INFERRED".into();
+            }
             hits.push(AffectedHit {
-                id: src.clone(),
-                label,
+                id,
+                label: row.get(1)?,
                 depth: d + 1,
-                relation: rel.clone(),
-                provenance: prov.clone(),
-                via_file,
+                relation,
+                provenance,
+                via_file: row.get(4)?,
             });
-            frontier.push_back((src.clone(), d + 1));
         }
     }
-
-    hits.sort_by(|a, b| a.depth.cmp(&b.depth).then_with(|| a.label.cmp(&b.label)));
-
+    hits.sort_by(|a, b| (a.depth, &a.label, &a.id).cmp(&(b.depth, &b.label, &b.id)));
     Ok(AffectedResult {
-        seed,
-        seed_label,
+        seed: seed.id,
+        seed_label: seed.label,
+        seed_file: seed.file,
+        seed_line: seed.line,
         total: hits.len(),
         hits,
     })

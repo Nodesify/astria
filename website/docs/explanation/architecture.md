@@ -34,7 +34,7 @@ flowchart LR
     G --> H["report()<br/>astria-report"]
 ```
 
-The pipeline is orchestrated in `crates/astria-napi/src/pipeline.rs`. Validation runs before graph assembly: nodes need valid identity and type data, located definitions carry source provenance, and edges need existing endpoints and a valid confidence class. Unresolved stubs and references have no owning source file; an empty location is intentional for them. A corrupted extraction fails the run with the full violation list (`diagnose` reports the same classes of problem read-only on an existing graph).
+The pipeline is orchestrated in `crates/astria-napi/src/pipeline.rs`. Validation runs before graph assembly: nodes need valid identity and type data, located definitions carry source provenance, and edges need existing endpoints and a valid confidence class. Unresolved stubs and references have no owning source file; an empty location is intentional for them. A corrupted extraction fails the run with the full violation list (`astria doctor --integrity` reports the same classes of problem read-only on an existing graph).
 
 1. **detect()** (`astria-detect`): Discovers files, classifies them (Code, Document, etc.), and uses a SHA-256 manifest to identify changed files since the last run. Manifest ingestion also covers dependency manifests — including Cargo workspace members and internal path dependencies (`crate::*` nodes with `crate_depends_on` edges).
 2. **extract()** (`astria-extract`): Performs AST-based extraction using tree-sitter. Uses 42 registered language configurations; discovery and parser selection share `astria-core/src/languages.rs`, with AST rules in `src/langs/`.
@@ -136,7 +136,7 @@ The implementation entry points are [pipeline orchestration](https://github.com/
 
 | Situation | Published state and response | Next action |
 | --- | --- | --- |
-| Extraction or semantic extraction fails | Core graph and successful manifest do not advance; incomplete semantic output is not cached as complete | Inspect `diagnose`, correct the cause, retry `update` |
+| Extraction or semantic extraction fails | Core graph and successful manifest do not advance; incomplete semantic output is not cached as complete | Inspect `astria doctor --integrity`, correct the cause, retry `update` |
 | A derived stage fails after core publication | The successful core commit remains; artifacts or derived content may need reconciliation | Inspect freshness and retry the update; do not assume every output is one atomic bundle |
 | Explicit seed is missing or ambiguous | Missing names and candidate metadata are reported | Choose an exact candidate ID or inspect source; do not invent an endpoint |
 | Graph predates source or extraction rules | Freshness metadata discloses the mismatch | Run `astria update .` before relying on affected relationships |

@@ -1,49 +1,78 @@
 # @nodesify/astria
 
-Turn any folder into a queryable knowledge graph.
+Astria, formerly `@nodesify/graphify`, is a local code review tool from Nodesify. It is independent of the Python [Graphify](https://github.com/Graphify-Labs/graphify) project.
 
-## Measured results (October 2026, release candidate)
+Find callers and related tests before you commit. In a Git repository with
+staged changes, run these two commands.
 
-Head-to-head against the original Python [Graphify](https://github.com/safishamsi/graphify) on identical corpora, pinned commits, one shared `o200k_base` tokenizer — structural pipeline only, no LLM:
-
-| Measurement | astria | Graphify |
-|---|---|---|
-| Token reduction (17 MB corpus, 4.59M tokens) | **2,875×** | 2,575× |
-| Avg tokens per answer (same questions, same budget) | **1,597** | 1,783 |
-| Retrieval suites won or tied (file recall@5, 10 held-out/frozen suites) | **10 / 10** | — |
-| Exact-declaration recall@5 | **40–100%** | ~0% |
-| Over-budget answers | **0** | 6 of 10 suites |
-| LoCoMo conversational-memory recall@5 (full 1,977-question set) | **83.6%** | — |
-
-Self-corpus retrieval gate: hit@5 0.800, recall@5 0.743, zero failures, zero budget violations. Version-over-version performance (v1.2.0 → candidate): no regressions; queries 9–22% faster, explain 37% faster. Full methodology, tables, and reproduction commands: [Benchmarks and evidence](https://nodesify.github.io/astria/docs/explanation/benchmarks) and [RESULTS-2026-10-16.md](https://github.com/Nodesify/astria/blob/develop/RESULTS-2026-10-16.md).
-
-## Install
-
-```bash
+```sh
 npm install -g @nodesify/astria
+astria risk --staged
 ```
 
-Requires Node.js >= 22. No Rust toolchain needed — ships prebuilt native binaries for macOS, Linux, and Windows.
+Node.js 22 or newer is required. Keep optional dependencies enabled for the
+native binary. The command compares HEAD to the Git index in memory. It
+needs no API key, agent setup, Git hooks or persistent graph.
 
-## Usage
+## Review a real change
 
-```bash
-astria run <path>                            # Full pipeline: detect → extract → build → cluster → analyze → report
-astria update <path>                         # Reuse cached extraction; reconcile current corpus
-astria watch <path> [--debounce 3000]        # Watch for file changes, auto-rebuild
-astria explain <node> [--graph .]            # Explain a node and its connections
-astria query <question> [--seed <symbol>]... [--dfs] [--depth 2] [--budget 2000] [--graph .]  # BFS/DFS traversal from explicit symbols
-astria path <A> <B> [--graph .]              # Shortest path between two concepts
-astria status --stats [--graph .]                     # Node/edge/community counts + extraction completeness
-astria save-result <question> [--answer <text>|--answer-file <path>] [--outcome useful|dead_end|corrected] [--correction <text>] [--nodes <ids>]  # Curate a memory
-astria reflect [--graph .]                   # Aggregate memories into actionable LESSONS.md
-astria export [--graph .] [--out graph.json] [--format json|html|graphml] [--mode standard|large] # Export graph; HTML defaults to standard
-astria merge <pathA> <pathB> <outPath>       # Merge two graphs
-astria diff <pathA> <pathB>                  # Compare two graphs
-astria history [--limit 20] [--graph .]      # Show recent query history
-astria install [--platform claude]           # Install skill files for AI coding assistants
-astria hook install                          # Install git post-commit/post-checkout/post-merge hooks
+[Commit 8e1b8af](https://github.com/Nodesify/astria/commit/8e1b8af303fcb00cee44a288f0d9af49729aa57f)
+changed `extract_callee_name`. Previously a Rust call such as
+`serde_json::from_str::<Meta>(text)` could bind to `Meta`.
+The [fix](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L1386-L1397) reads the inner function instead.
+To review the same change in a clone of [Astria](https://github.com/Nodesify/astria)
+with both commits available, use the following range.
+
+```sh
+astria risk --base 69ff55f --head 8e1b8af
 ```
+
+These are selected results from the 2.0.0 review.
+
+```text
+Direct     rust_macro_token_calls()    walkers.rs:497       RESOLVED
+Direct     walk_calls()                walkers.rs:1193      RESOLVED
+Indirect   walk_javascript_function()  langs/javascript.rs:247  RESOLVED
+Coverage   incomplete
+```
+
+Review the [macro handler](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L497) as well as the
+[ordinary call walker](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L1188-L1195). Both call the changed
+helper. The [JavaScript walker](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/langs/javascript.rs#L244-L248)
+also appears in the graph, but its branch uses `javascript_name`. Inspect the
+branch before assuming that the Rust fix affects JavaScript.
+
+The output above uses call-site lines. The full report also identifies
+declarations and evidence paths. This diff includes a changelog edit outside
+the structural model. In schema version 2, this is a `partial` review with an
+unknown score. Local review exits 0 when it has usable evidence and 1 when
+review is unavailable. Use `--strict` in CI to reject partial coverage.
+`--json` separates comparison gaps from gaps shared by both revisions.
+
+## Explore a repository
+
+- `astria run .` builds a local index only. For a former `.graphify/` project,
+  build a new index from source with this command.
+- `astria setup` also writes agent configuration and installs Git refresh
+  hooks in a Git repository. Use `--no-git-hooks` to skip Git hooks.
+
+```sh
+astria map
+astria query "where are sessions created"
+astria explain <node-id>
+astria affected <node-id>
+astria path <caller-id> <callee-id>
+astria status
+astria update .
+```
+
+If a name matches several definitions, copy the exact ID for the intended
+file and line into `astria affected`. An empty list covers only indexed
+relationships within the selected depth and relation.
+
+See `astria --help-all` for advanced commands and
+[retrieval validation](https://github.com/Nodesify/astria/blob/main/website/docs/explanation/retrieval-validation.md)
+for dated measurements and their limitations.
 
 Running `astria run .` creates `.astria/` with:
 

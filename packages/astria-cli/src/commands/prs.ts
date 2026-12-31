@@ -2,7 +2,7 @@
 // as 'risk' and 'merge-gate'; missing Git objects or API data stay unavailable.
 import { execFileSync } from 'child_process';
 import { resolve } from 'path';
-import { changeReview, ChangeReview } from './change-review';
+import { changeReview, ChangeReview, coverageGaps } from './change-review';
 
 interface GhCheck {
   name?: string; workflowName?: string; conclusion?: string | null;
@@ -85,7 +85,7 @@ function reviewPr(root: string, pr: GhPR, trees: Map<string, string>): PrReview 
     if (result.files.some((path) => !localPaths.has(path))) {
       throw new Error('GitHub file list disagrees with the local immutable revision comparison');
     }
-    if (!result.review.coverageComplete) result.coverageError = result.review.coverageIssues.join('; ');
+    if (!result.review.coverageComplete) result.coverageError = coverageGaps(result.review).join('; ');
   } catch (error) {
     result.coverageError = `Impact unavailable: ${errorText(error)}. Ensure both PR commits and their merge base are available locally.`;
     result.review = null;

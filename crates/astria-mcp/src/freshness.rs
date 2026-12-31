@@ -1,9 +1,6 @@
-//! Source-freshness disclosure for tools that do not go through
-//! `astria_query::query_graph` (which already computes it per query).
-//!
-//! A full source walk is too expensive on every tool call, so the result is
-//! cached per graph for a short window. The cache never serves a different
-//! project: the database path is the key.
+//! Only a full source scan can assert current freshness. Map and impact
+//! lookups may report a recent observation instead, explicitly marking the
+//! current state unknown. Never carry it across a database publication.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -15,43 +12,115 @@ use rusqlite::Connection;
 
 const TTL: Duration = Duration::from_secs(15);
 
-fn cache() -> &'static Mutex<HashMap<String, (Instant, GraphFreshness)>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, GraphFreshness)>>> = OnceLock::new();
+type Checks = HashMap<String, (Instant, GraphFreshness)>;
+
+fn cache() -> &'static Mutex<Checks> {
+    static CACHE: OnceLock<Mutex<Checks>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Freshness for the project owning `db_path`, or `None` for in-memory
-/// databases and paths that do not look like `<project>/.astria/db.sqlite`.
-pub fn for_db(db: &Connection, db_path: &str) -> Option<GraphFreshness> {
-    if db_path == ":memory:" {
-        return None;
+pub fn remember(db_path: &str, checked: Instant, value: &GraphFreshness) {
+    if let Ok(mut checks) = cache().lock() {
+        checks.retain(|_, (time, _)| time.elapsed() < TTL);
+        if checks.get(db_path).is_some_and(|(time, _)| *time > checked) {
+            return;
+        }
+        if value.graph_generation.is_none() || value.status == "unknown" || value.error.is_some() {
+            checks.remove(db_path);
+        } else {
+            checks.insert(db_path.to_owned(), (checked, value.clone()));
+        }
     }
-    let directory = Path::new(db_path).parent()?;
-    if directory.file_name().and_then(|name| name.to_str()) != Some(".astria") {
+}
+
+pub struct Observation {
+    value: GraphFreshness,
+    age: Option<Duration>,
+}
+
+impl Observation {
+    pub fn json(&self) -> serde_json::Value {
+        if let Some(age) = self.age {
+            return serde_json::json!({
+                "status": "unknown", "checkMode": "recent",
+                "ageMilliseconds": age.as_millis(),
+                "graphGeneration": self.value.graph_generation,
+                "lastCheck": self.value
+            });
+        }
+        let mut value = serde_json::json!(self.value);
+        value["checkMode"] = "current".into();
+        value
+    }
+
+    pub fn header(&self) -> String {
+        if let Some(age) = self.age {
+            let action = if self.value.status == "fresh" {
+                "Run `astria status` to verify."
+            } else {
+                "Run `astria status` and, if still stale, `astria update .`."
+            };
+            return format!(
+                "# source freshness: unknown now. The check started {} ms ago reported {}. {action}\n",
+                age.as_millis(), self.value.status
+            );
+        }
+        warning(&self.value).unwrap_or_else(|| "# source freshness: fresh (checked now)\n".into())
+    }
+}
+
+pub fn for_db(db: &Connection, db_path: &str) -> Option<Observation> {
+    let path = Path::new(db_path);
+    let directory = path.parent()?;
+    if !path.ends_with(".astria/db.sqlite") {
         return None;
     }
     let root = directory.parent()?;
+    let root = if root.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        root
+    };
     if !root.is_dir() {
         return None;
     }
-    if let Ok(cache) = cache().lock() {
-        if let Some((checked, value)) = cache.get(db_path) {
-            if checked.elapsed() < TTL {
-                return Some(value.clone());
+    let generation = db
+        .query_row(
+            "SELECT value FROM _meta WHERE key = 'graph_generation'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok();
+    if let Ok(checks) = cache().lock() {
+        if let Some((checked, value)) = checks.get(db_path) {
+            let age = checked.elapsed();
+            if age < TTL && value.graph_generation == generation {
+                return Some(Observation {
+                    value: value.clone(),
+                    age: Some(age),
+                });
             }
         }
     }
+    let checked = Instant::now();
     let value = inspect(db, root, false);
-    if let Ok(mut cache) = cache().lock() {
-        cache.insert(db_path.to_string(), (Instant::now(), value.clone()));
-    }
-    Some(value)
+    remember(db_path, checked, &value);
+    Some(Observation { value, age: None })
 }
 
 /// One header line when the working tree differs from the built snapshot.
 pub fn warning(freshness: &GraphFreshness) -> Option<String> {
     if freshness.status == "fresh" {
         return None;
+    }
+    if freshness.status == "unknown" {
+        return Some(format!(
+            "# source freshness: unknown ({}). Run `astria status` and verify source.\n",
+            freshness
+                .error
+                .as_deref()
+                .unwrap_or("missing graph metadata")
+        ));
     }
     let mut line = format!(
         "# source freshness: {} ({} added, {} modified, {} deleted; extraction outdated={}) — run `astria update .`\n",

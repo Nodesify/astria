@@ -2,7 +2,7 @@
 sidebar_position: 5
 title: Troubleshooting
 description: Common issues — install problems, stale graphs, large-graph exports, and when a graph looks wrong.
-keywords: [troubleshooting, faq, diagnose, stale graph, native binary]
+keywords: [troubleshooting, faq, doctor, integrity, stale graph, native binary]
 ---
 
 # Troubleshooting
@@ -77,7 +77,7 @@ The one-time ~615 MB local model download (jina-embeddings-v2-base-code, ONNX fp
 
 ## A graph looks wrong
 
-Run `diagnose` first — it is a read-only health report over the existing graph: dangling edge endpoints, self-loops, duplicate edges, unclassified files, and zero-cohesion communities. `--json` for tooling.
+Run `astria doctor --integrity` first — it is a read-only health report over the existing graph: dangling edge endpoints, self-loops, duplicate edges, unclassified files, and zero-cohesion communities. `--json` for tooling.
 
 ```bash
 astria doctor --integrity --graph .

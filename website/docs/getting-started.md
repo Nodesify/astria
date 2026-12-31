@@ -1,158 +1,109 @@
 ---
 sidebar_position: 2
 title: Getting started
-description: Install @nodesify/astria, build your first knowledge graph, query it, and keep it fresh — in under five minutes.
-keywords: [install, npm, getting started, quickstart, astria]
+description: Install Astria, review a staged Git change and follow a caller to the source. Add a local graph or a coding agent when you need one.
+keywords: [install, npm, code review, getting started, astria, graphify]
 ---
 
 # Getting started
 
+Install the CLI and review a staged change without building an index or configuring an agent.
+
 ## Install
+
+Use **Node.js 22 or newer**. Leave optional dependencies enabled so npm can install the native binary.
 
 ```bash
 npm install -g @nodesify/astria
 ```
 
-Requires no Rust toolchain on supported platforms — ships prebuilt native binaries via napi-rs. Node.js >= 22. Keep optional dependencies enabled. See [installation lifecycle](./guides/installation-lifecycle) for supported targets, upgrades and removal.
+On [supported platforms](./guides/installation-lifecycle) you can skip installing Rust. If the binary fails to load, run `astria doctor` and see [Troubleshooting](./reference/troubleshooting).
 
-## Complete your first change investigation
+## Review staged changes
 
-For an existing Git repository, try `astria risk --staged` on a staged
-change. It reads Git snapshots directly. Check the affected declarations,
-callers and tests, then verify any coverage gaps in source.
-
-For local exploration alone use `astria run .`. To install agent integrations
-and Git hooks too, run `astria setup` (use `--no-git-hooks` to skip Git hooks).
-It detects installed coding agents, registers
-the ones it finds, builds the graph when it is missing or stale, and runs a
-budgeted repo-map query as a smoke test:
+Stage the code you want to review in Git, then run this command from the repository root.
 
 ```bash
-astria setup
-astria status
-astria query "where is request authentication implemented"
+astria risk --staged
 ```
 
-`astria setup` is the shortest path from install to a working agent session.
-Use `--platform <name>` (repeatable), `--all`, `--scope user` or `--no-build`
-when you want to control a step; `astria install` remains the integration-only
-command. The first build is structural and needs no API key.
+Astria compares `HEAD` with the Git index in memory. It leaves your working tree and any saved graph untouched. Use `astria risk` to include unstaged changes and untracked files.
 
-```mermaid
-flowchart LR
-  S["astria setup"] --> B["Build or refresh graph"]
-  B --> Q["query · explain · affected"]
-  Q --> V["Verify cited source"]
-  V --> E["Edit code"]
-  E --> U["astria update ."]
-  U --> Q
+1. Find the changed declaration in the report.
+2. Open each direct caller at its file and line. Check how it uses the changed code.
+3. Follow indirect paths and inspect related tests. Check the reported gaps before drawing a conclusion.
+
+## Read a review
+
+### Try a complete review
+
+In a new directory, use a Bash shell with Git and a configured commit author. This example changes a price calculation that one other function calls.
+
+```bash
+mkdir astria-demo && cd astria-demo
+git init -q
+printf '%s\n' 'function subtotal(price) { return price }' \
+  'function invoice(price) { return subtotal(price) }' > billing.js
+git add billing.js
+git commit -qm "Add invoice calculation"
+
+printf '%s\n' 'function subtotal(price) { return price * 0.9 }' \
+  'function invoice(price) { return subtotal(price) }' > billing.js
+git add billing.js
+astria risk --staged
 ```
 
-Take an exact node ID from the answer, then run `astria explain <node-id>`
-and `astria affected <node-id>` before editing its implementation. Open the
-cited source to verify the behavior. After editing, run `astria update .`
-(or let the installed hooks refresh it).
+Look for `subtotal` on line 1 and its direct caller `invoice` on line 2. Check whether every invoice should receive the discount. In this small repository the expected JSON status is `complete`. Run `astria risk --staged --json` to see the evidence for both revisions. An empty index diff gives `no-changes` and skips parsing.
 
-Each query node includes a retrieval reason in text and `retrievalReason` in
-structured CLI/MCP output. This describes selection evidence, not a probability
-that the answer is correct. Relationship confidence describes a separate fact:
-`RESOLVED` is name-derived binding; `INFERRED` requires additional source review.
-An absent relationship does not establish that no runtime dependency exists.
+### Review a mixed change
 
-For compiler-backed precision, run `astria scip .` — it indexes a Cargo
-project with `rust-analyzer scip` and a project with a `tsconfig.json` with
-`scip-typescript` — then `astria update .`: receiver-method calls bind to the
-definition the compiler names instead of a same-named stub, as `RESOLVED` at
-score 0.9. An index made in CI is registered with
-`astria scip --import <index-file>`, and `[scip] auto = true` in
-`.astria.toml` indexes changed documents again during `update`. Run
-`astria status` after source changes: it lists every registered index with
-its stale-document count, and JSON status includes `recommendations` for
-automation. `astria add --scip <index-file>` is the separate path that files
-an index's external symbols as nodes of their own. See the CLI reference for
-graph selection.
+In a clone of [Astria](https://github.com/Nodesify/astria) with both commits available, review [the Rust parser fix](https://github.com/Nodesify/astria/commit/8e1b8af303fcb00cee44a288f0d9af49729aa57f).
 
-## Build your first graph
+```bash
+astria risk --base 69ff55f --head 8e1b8af
+```
 
-Drop into any project folder and run:
+The fix changed [`extract_callee_name`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L1386-L1397) so that `from_str::<Meta>(text)` resolves to the function `from_str`. These three call sites illustrate how to read the results.
+
+- **Direct caller** [`rust_macro_token_calls`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L497) — The macro handler also calls the changed helper.
+- **Direct caller** [`walk_calls`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L1188-L1195) — The helper handles ordinary Rust calls.
+- **Indirect caller** [`walk_javascript_function`](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/langs/javascript.rs#L244-L248) — The JavaScript branch of `walk_calls` uses `javascript_name`.
+
+:::caution[Partial coverage]
+The changelog edit is outside the structural model. The report still lists callers, with `status: "partial"` and `score: null`. In JSON, `coverageIssues` describes gaps specific to the comparison and `baselineIssues` lists gaps shared by both revisions. Local review exits successfully for partial results. For CI, add [`--strict`](./reference/cli#review-results) to reject partial coverage.
+:::
+
+For a one-off review, you can stop here. The remaining workflows are optional.
+
+## Build a local graph
+
+For repeated questions about a repository, run these commands from the project root.
 
 ```bash
 astria run .
+astria map
+astria query "where are sessions created"
 ```
 
-This runs the full pipeline — detect → extract → build → cluster → analyze → report — and creates a `.astria/` directory containing:
+The first command creates `.astria/db.sqlite`, `.astria/graph.json` and `.astria/graph_report.md`. If you used `@nodesify/graphify`, this builds a new index from source. Use `.astriaignore` at the project root to exclude paths with Git ignore patterns.
 
-- `db.sqlite` — the graph database
-- `graph.json` — full graph export
-- `graph_report.md` — report with hub nodes, communities, surprising connections
+When several definitions share a name such as `run`, choose the candidate with the expected file and line. Copy its exact ID into `astria affected <node-id> --depth 1 --relation calls`. Confirm the target location in the response. An empty list means Astria found no direct calls to that definition in this index. Check source freshness, unresolved calls and runtime wiring before removing it. See the [query reference](./reference/cli#querying) for flags and [compiler indexes](./reference/cli#compiler-indexes) for more precise call resolution.
 
-Combine building with a wiki export or embeddings in one step:
+### Refresh after edits
 
 ```bash
-astria run . --wiki    # ...also export a markdown wiki to .astria/wiki
-astria run . --embed   # ...also compute local embeddings (similar_to edges + semantic query recall)
+astria status
+astria update .
 ```
 
-## Keep it fresh
+For continuous updates use `astria watch .`. Updates reuse the saved [indexing settings](./reference/cli#building-the-graph), including any paid enrichment you enabled. If the stored graph looks wrong, run `astria doctor --integrity` for a read-only check.
+
+## Connect a coding agent
+
+Use this workflow when you want Astria to configure detected agents and install Git refresh hooks in your repository. To skip the hooks, use `astria setup --no-git-hooks`.
 
 ```bash
-astria update <path>                    # Incremental rebuild (only changed files; regenerates an existing wiki)
-astria watch <path> [--debounce 3000]   # Watch for file changes, auto-rebuild
+astria setup
 ```
 
-`update` only re-extracts files that changed since the last run, so large repos rebuild in seconds.
-
-## Query it
-
-```bash
-astria explain <node>                  # Explain a node and its connections
-astria query "where does auth live"    # BFS traversal with a token budget
-astria path <A> <B>                    # Shortest path between two concepts
-astria affected <node>                 # Blast radius - what breaks if you change this node
-astria map                             # PageRank-ranked repo map with top symbols
-```
-
-See the [CLI reference](./reference/cli) for every command and flag.
-
-## Use it from AI agents
-
-```bash
-astria mcp          # Run MCP stdio server - query the graph from any AI agent
-astria install --scope project  # Install integrations in this project
-astria doctor                   # Verify runtime and setup
-```
-
-`mcp` exposes the graph over the Model Context Protocol, so any MCP-capable agent (Claude Code, Codex, Cursor, …) can query it — see the [MCP tools reference](./reference/mcp-tools) for the tool list. `install` writes skill files for your assistant of choice; the full setup (platforms, git hooks, the editor guard) is on [Agent integration](./guides/mcp-and-agents).
-
-Supported platforms: `claude`, `codex`, `gemini`, `cursor`, `copilot`, `aider`, `opencode`, `kiro`, `trae`, `zcode`.
-
-Git hooks can keep the graph fresh automatically:
-
-```bash
-astria hook install|uninstall|status
-```
-
-## Health, memory, and many repos at once
-
-Three more loops worth knowing about (full flags in the [CLI reference](./reference/cli)):
-
-```bash
-astria doctor --integrity                        # read-only graph integrity report (--json for tooling)
-astria health                          # code-health heuristics and staleness score
-astria risk                            # impact of the current git diff
-astria save-result "Q" --answer "A"    # curate a settled Q/A into graph memory
-astria reflect                         # aggregate memory outcomes into LESSONS.md
-astria run . --global --as myrepo      # merge this repo into the cross-repo global graph
-```
-
-`diagnose` is the first stop when a graph looks wrong (see [Troubleshooting](./reference/troubleshooting)); `health` scores code-health heuristics, and `risk` assesses changed files before a PR. The memory loop (`save-result` → `update` → `reflect`) turns settled questions into graph nodes — curated, on top of the automatic learned edges (see [Memory and learning](./guides/memory-and-learning)). The [global graph](./guides/global-graph) merges many repos into one queryable store, unifying shared external symbols across repos.
-
-## Excluding files
-
-Place a `.astriaignore` file in your project root (gitignore syntax) to exclude files from the graph.
-
-## Where the token savings come from
-
-Indexing does not run token benchmarks automatically. The historical v0.8.0 benchmark compared about 333,000 corpus tokens versus 3,000 per query on this repository. That ratio describes delivered text size; it does not measure savings against targeted source search or establish answer correctness. On tiny corpora it may be below 1×. Run the explicit retrieval-quality workflow in the repository to measure grounded file and declaration retrieval.
-
-Numbers vary per run and per corpus. See [Benchmarks and evidence](./explanation/benchmarks) for the historical measurements and [Retrieval validation](./explanation/retrieval-validation) for paired file recall, symbol retrieval, budget, and latency results.
+Setup builds or refreshes the graph when needed. For manual MCP configuration or integration-only installation, see [Agent integration](./guides/mcp-and-agents). The [MCP tools reference](./reference/mcp-tools) lists the queries an agent can run.

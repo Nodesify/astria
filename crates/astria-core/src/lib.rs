@@ -46,7 +46,9 @@ pub mod writer_lock;
 /// names, `pub use` re-exports) bind through the module layout.
 /// v21: a Rust turbofish (`f::<T>(…)`) names the function it calls, not its
 /// type argument, as the callee.
-pub const EXTRACTION_HASH_VERSION: &str = "v21";
+/// v22: use the TSX grammar for TSX and resolve named receiver types
+/// through the project's own imports before looking up a global name.
+pub const EXTRACTION_HASH_VERSION: &str = "v22";
 
 /// Reads `ASTRIA_<name>`. Empty values count as unset. There is no legacy
 /// spelling fallback: pre-1.0 configurations rebuild with current names.

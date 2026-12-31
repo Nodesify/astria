@@ -2,7 +2,7 @@
 
 # astria
 
-**Knowledge graph builder for codebases**
+**Find callers and related tests before you commit.**
 
 [![CI](https://github.com/Nodesify/astria/actions/workflows/ci.yml/badge.svg)](https://github.com/Nodesify/astria/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@nodesify/astria)](https://www.npmjs.com/package/@nodesify/astria)
@@ -18,6 +18,8 @@ Built by [Nodesify](https://nodesify.com)
 
 </div>
 
+Astria, formerly `@nodesify/graphify`, is a local code review tool from Nodesify. It is independent of the Python [Graphify](https://github.com/Graphify-Labs/graphify) project.
+
 Find an implementation, inspect its relationships, and assess a change before editing. Astria builds a local SQLite knowledge graph with deterministic Rust/tree-sitter extraction. CLI and MCP queries use the same retrieval engine; source locations and evidence classes make results inspectable. Structural analysis needs no API key. Local embeddings and remote semantic enrichment are optional.
 
 Built and maintained by [Nodesify](https://nodesify.com/), a Malaysia-based software development and IT consulting company.
@@ -30,13 +32,22 @@ npm install -g @nodesify/astria
 
 Node.js >= 22 is required. Prebuilt native binaries ship with the package; installation needs no Rust toolchain. macOS/Linux can also use `brew install nodesify/tap/astria` ([tap](https://github.com/Nodesify/homebrew-tap)).
 
-For a Git repository with staged changes, start with `astria risk --staged`.
-It compares source snapshots in memory and reports consumers, related tests
-and coverage gaps. This requires no setup or persistent graph.
+In a Git repository with staged changes, review the diff against HEAD.
 
-For a local index alone use `astria run .`. To also configure agents and
-install Git refresh hooks, run the following command. Use `--no-git-hooks`
-to skip the hooks and `astria --help-all` to discover advanced commands.
+```sh
+astria risk --staged
+```
+
+This compares both snapshots in memory without installing hooks or writing a
+persistent graph. Open the reported call sites and related tests. Partial
+reviews list known gaps and leave the score unset. Use `--strict` for CI
+to fail on partial or unavailable coverage. See the
+[worked change review](packages/astria-cli/README.md#review-a-real-change).
+
+For a local index alone, run `astria run .`. This also builds a fresh `.astria/`
+index for projects that previously used `.graphify/`. To write agent configuration
+and install Git refresh hooks in a Git repository, use `astria setup`.
+Use `--no-git-hooks` to skip Git hooks and `astria --help-all` for advanced commands.
 
 ```sh
 astria setup
@@ -77,8 +88,6 @@ The [evaluation harness](scripts/bench/quality/README.md) separates file and dec
 ## Architecture and languages
 
 Rust workspace with 20 crates plus a Node.js CLI. Uses 42 registered language configurations; exact parser coverage and optional `lang-*` build features are described in [language support](https://nodesify.github.io/astria/docs/reference/language-support). See [ARCHITECTURE.md](ARCHITECTURE.md) for pipeline, caching and evidence contracts.
-
-Astria is an independent implementation inspired by [Graphify](https://github.com/safishamsi/graphify), and is not affiliated with or endorsed by that project.
 
 ## Build from source
 

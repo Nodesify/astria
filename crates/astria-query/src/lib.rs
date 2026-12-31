@@ -161,7 +161,14 @@ pub fn query_graph_with_metadata(
         .root
         .as_deref()
         .filter(|_| local_database)
-        .map(|root| astria_detect::freshness::inspect(db, std::path::Path::new(root), false));
+        .map(|root| {
+            astria_detect::freshness::inspect_with_manifest(
+                db,
+                std::path::Path::new(root),
+                false,
+                Some(&loaded.manifest),
+            )
+        });
     let snapshot_estimated_bytes = loaded.estimated_bytes();
     // Only use an already cached model: queries never initiate a download.
     #[cfg(feature = "embed")]

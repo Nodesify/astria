@@ -1,6 +1,6 @@
 import { changeReview, ReviewOptions } from './change-review';
 
-export async function riskCommand(opts: ReviewOptions & { json?: boolean }) {
+export async function riskCommand(opts: ReviewOptions & { json?: boolean; strict?: boolean }) {
   try {
     const report = changeReview(opts);
     if (opts.json) {
@@ -8,9 +8,14 @@ export async function riskCommand(opts: ReviewOptions & { json?: boolean }) {
     } else {
       console.log(report.text);
     }
-    if (!report.coverageComplete) process.exitCode = 1;
+    if (report.status === 'unavailable' || (opts.strict && !report.coverageComplete)) process.exitCode = 1;
   } catch (e: any) {
-    console.error(`Error: ${e.message || e}`);
+    const error = e.message || String(e);
+    if (opts.json) {
+      console.log(JSON.stringify({ schemaVersion: 2, status: 'unavailable', score: null, coverageComplete: false, error }));
+    } else {
+      console.error(`Review unavailable: ${error}`);
+    }
     process.exitCode = 1;
   }
 }

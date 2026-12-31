@@ -22,7 +22,12 @@ pub(super) fn output_schema() -> Value {
             "extractionOutdated": {"type": "boolean"}, "artifactsChecked": {"type": "boolean"},
             "artifactsConsistent": {"type": ["boolean", "null"]}, "graphGeneration": {"type": ["string", "null"]},
             "graphBuiltAt": {"type": ["string", "null"]}, "staleExternalIndexes": {"type": "array", "items": {"type": "string"}},
-            "checkMilliseconds": {"type": "integer"}, "error": {"type": ["string", "null"]}
+            "manifestMilliseconds": {"type": "integer"},
+            "discoveryMilliseconds": {"type": "integer"},
+            "readHashMilliseconds": {"type": "integer"},
+            "artifactMilliseconds": {"type": "integer"},
+            "checkMilliseconds": {"type": "integer"}, "checkPhase": {"enum": ["first", "repeat", "afterEdit"]},
+            "error": {"type": ["string", "null"]}
         }},
         "renderedTokens": {"type": "integer"}, "elapsedMilliseconds": {"type": "integer"}, "snapshotEstimatedBytes": {"type": "integer"},
         "ambiguousSeeds": {"type": "array", "items": {"type": "object", "required": ["seed", "candidates"], "properties": {

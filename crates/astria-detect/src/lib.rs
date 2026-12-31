@@ -1,11 +1,13 @@
 // astria-detect: file discovery, classification, and incremental detection
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use astria_core::FileType;
 use astria_paths::normalize;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone)]
@@ -23,6 +25,8 @@ pub struct DetectResult {
     pub changed: Vec<FileEntry>,
     pub unchanged: Vec<FileEntry>,
     pub removed: Vec<FileEntry>,
+    pub discovery_milliseconds: u64,
+    pub read_hash_milliseconds: u64,
 }
 
 const DOC_EXTENSIONS: &[&str] = &[
@@ -41,6 +45,10 @@ const IMAGE_EXTENSIONS: &[&str] = &[".png", ".jpg", ".jpeg", ".gif", ".webp", ".
 // and the astria-extract transcription route consumes the same lists.
 
 pub fn classify_file(path: &Path) -> Option<FileType> {
+    classify(path, astria_core::languages::for_path(path).is_some())
+}
+
+fn classify(path: &Path, has_language: bool) -> Option<FileType> {
     // Manifests first: `go.mod` has a `.mod` extension, the rest `.toml`/
     // `.json`/`.xml` — none of which map to a language otherwise.
     if path
@@ -61,7 +69,7 @@ pub fn classify_file(path: &Path) -> Option<FileType> {
             return None;
         }
     }
-    if astria_core::languages::for_path(path).is_some() {
+    if has_language {
         return Some(FileType::Code);
     }
     let ext = path.extension()?.to_str()?.to_lowercase();
@@ -98,16 +106,75 @@ fn hash_bytes(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// A single published graph's manifest. Its lifetime is tied to the query
+/// snapshot, never to a mutable working tree or an independent timer.
+#[derive(Default)]
+pub struct PublishedManifest {
+    rows: OnceLock<BTreeMap<String, FileEntry>>,
+    // Used only for timing labels. Never skip discovery or hashing on a match.
+    previous_delta: Mutex<Option<u64>>,
+}
+
+impl PublishedManifest {
+    fn entries(&self, db: &Connection) -> astria_core::Result<&BTreeMap<String, FileEntry>> {
+        if let Some(entries) = self.rows.get() {
+            return Ok(entries);
+        }
+        let mut entries = BTreeMap::new();
+        let mut stmt = db.prepare(
+            "SELECT file_path, content_hash, file_type, language, size_bytes FROM file_manifest",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            entries.insert(
+                path.clone(),
+                FileEntry {
+                    path: PathBuf::from(path),
+                    content_hash: row.get(1)?,
+                    file_type: FileType::from_str(&row.get::<_, String>(2)?)
+                        .unwrap_or(FileType::Code),
+                    language: row.get(3)?,
+                    size_bytes: row.get::<_, i64>(4)?.max(0) as u64,
+                },
+            );
+        }
+        Ok(self.rows.get_or_init(|| entries))
+    }
+}
+
 pub fn detect(root: &Path, db: &Connection) -> astria_core::Result<DetectResult> {
+    detect_against(root, PublishedManifest::default().entries(db)?)
+}
+
+fn detect_against(
+    root: &Path,
+    manifest: &BTreeMap<String, FileEntry>,
+) -> astria_core::Result<DetectResult> {
     let mut new_files = Vec::new();
     let mut changed_files = Vec::new();
     let mut unchanged_files = Vec::new();
-    let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut seen = HashSet::with_capacity(manifest.len());
 
+    let started = Instant::now();
+    let mut paths = Vec::with_capacity(manifest.len());
     let mut ignore_builder = ignore::WalkBuilder::new(root);
     ignore_builder
         .hidden(false)
         .git_ignore(true)
+        // Prune entire excluded trees before enumerating their contents.
+        // A trailing slash applies the same directory rules as for child files.
+        .filter_entry(|entry| {
+            if entry.depth() == 0 || !entry.file_type().is_some_and(|t| t.is_dir()) {
+                return true;
+            }
+            if entry.depth() == 1 && entry.file_name() == ".astria" {
+                return false;
+            }
+            let dir = format!("{}/", entry.file_name().to_string_lossy());
+            !astria_core::security::is_sensitive_path(&dir)
+                && !astria_core::security::is_noise_path(&dir)
+        })
         .add_custom_ignore_filename(".astriaignore");
 
     let astriaignore = root.join(".astriaignore");
@@ -128,18 +195,81 @@ pub fn detect(root: &Path, db: &Connection) -> astria_core::Result<DetectResult>
         let entry = entry.map_err(|error| {
             astria_core::AstriaError::Graph(format!("file discovery failed: {error}"))
         })?;
-        let path = entry.path();
         // Never follow a symlink. A repository chooses the target of a link
         // it ships, so reading through it would ingest a file from outside
         // the scanned tree — a host credential, for instance — under an
         // innocent name that the sensitive-path check cannot see through.
         // The same file reached by its real path is still scanned.
-        if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
-        if !path.is_file() {
-            continue;
+        paths.push(entry.into_path());
+    }
+    let discovery_milliseconds = started.elapsed().as_millis() as u64;
+    let hashing = Instant::now();
+    // Always read the bytes, even on a repeat query. Bound concurrent reads
+    // of large media and keep the walker's order when joining the batches.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4)
+        .min(paths.len().div_ceil(32));
+    let batches = if workers <= 1 {
+        vec![read_files(root, &paths)?]
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = paths
+                .chunks(paths.len().div_ceil(workers))
+                .map(|chunk| scope.spawn(move || read_files(root, chunk)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|worker| {
+                    worker.join().map_err(|_| {
+                        astria_core::AstriaError::Graph("source hashing worker failed".into())
+                    })?
+                })
+                .collect::<astria_core::Result<Vec<_>>>()
+        })?
+    };
+
+    for (rel_str, entry) in batches.into_iter().flatten() {
+        match manifest.get_key_value(&rel_str) {
+            None => new_files.push(entry),
+            Some((key, stored)) => {
+                seen.insert(key);
+                if stored.content_hash == entry.content_hash {
+                    unchanged_files.push(entry);
+                } else {
+                    changed_files.push(entry);
+                }
+            }
         }
+    }
+
+    let removed_files = manifest
+        .iter()
+        .filter(|(key, _)| !seen.contains(*key))
+        .map(|(_, entry)| entry.clone())
+        .collect();
+
+    let mut result = include_transcripts(
+        root,
+        DetectResult {
+            new: new_files,
+            changed: changed_files,
+            unchanged: unchanged_files,
+            removed: removed_files,
+            discovery_milliseconds,
+            read_hash_milliseconds: 0,
+        },
+    )?;
+    result.read_hash_milliseconds = hashing.elapsed().as_millis() as u64;
+    Ok(result)
+}
+
+fn read_files(root: &Path, paths: &[PathBuf]) -> astria_core::Result<Vec<(String, FileEntry)>> {
+    let mut entries = Vec::with_capacity(paths.len());
+    for path in paths {
         let relative = path.strip_prefix(root).unwrap_or(path);
         let rel_str = normalize(relative);
         if rel_str.starts_with(".astria/") {
@@ -147,7 +277,7 @@ pub fn detect(root: &Path, db: &Connection) -> astria_core::Result<DetectResult>
         }
         // Never ingest secrets or unknown hidden directories — content can
         // end up in exports and LLM API requests. Excluded files fall out
-        // of seen_paths, so previously ingested ones are cleaned up.
+        // of the scan, so previously indexed entries are removed.
         if astria_core::security::is_sensitive_path(&rel_str) {
             continue;
         }
@@ -156,11 +286,15 @@ pub fn detect(root: &Path, db: &Connection) -> astria_core::Result<DetectResult>
         if astria_core::security::is_noise_path(&rel_str) {
             continue;
         }
-        let Some(file_type) = classify_file(path) else {
+        let selected_language = astria_core::languages::for_path(path);
+        let Some(file_type) = classify(path, selected_language.is_some()) else {
             continue;
         };
 
-        let metadata = std::fs::metadata(path)?;
+        let metadata = std::fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            continue;
+        }
         let size_bytes = metadata.len();
 
         // Skip files that are too large
@@ -196,23 +330,13 @@ pub fn detect(root: &Path, db: &Connection) -> astria_core::Result<DetectResult>
             }
         }
 
-        seen_paths.insert(rel_str.clone());
         let mut hash = hash_bytes(&bytes);
-        let selected_language = astria_core::languages::for_path(path);
         if let Some(language) = selected_language {
             hash.push(':');
             hash.push_str(language.name);
         }
 
         let language = selected_language.map(|language| language.name.to_string());
-
-        let stored_hash: Option<String> = db
-            .query_row(
-                "SELECT content_hash FROM file_manifest WHERE file_path = ?1",
-                rusqlite::params![rel_str],
-                |row| row.get(0),
-            )
-            .optional()?;
 
         let entry = FileEntry {
             path: relative.to_path_buf(),
@@ -222,52 +346,9 @@ pub fn detect(root: &Path, db: &Connection) -> astria_core::Result<DetectResult>
             size_bytes,
         };
 
-        match stored_hash {
-            None => new_files.push(entry),
-            Some(h) if h != entry.content_hash => changed_files.push(entry),
-            Some(_) => unchanged_files.push(entry),
-        }
+        entries.push((rel_str, entry));
     }
-
-    // Find removed files. SQLite has no unsigned integer: the stored size is
-    // a signed 64-bit value (see `update_manifest`).
-    let mut removed_files = Vec::new();
-    let mut stmt = db.prepare(
-        "SELECT file_path, content_hash, file_type, language, size_bytes FROM file_manifest",
-    )?;
-    let rows: Vec<(String, String, String, Option<String>, u64)> = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get::<_, i64>(4)?.max(0) as u64,
-            ))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-
-    for (fp, hash, ft, lang, size) in rows {
-        if !seen_paths.contains(&fp) {
-            removed_files.push(FileEntry {
-                path: PathBuf::from(&fp),
-                file_type: FileType::from_str(&ft).unwrap_or(FileType::Code),
-                language: lang,
-                content_hash: hash,
-                size_bytes: size,
-            });
-        }
-    }
-
-    include_transcripts(
-        root,
-        DetectResult {
-            new: new_files,
-            changed: changed_files,
-            unchanged: unchanged_files,
-            removed: removed_files,
-        },
-    )
+    Ok(entries)
 }
 
 fn include_transcripts(

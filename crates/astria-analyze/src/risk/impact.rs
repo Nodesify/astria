@@ -1,6 +1,6 @@
 use super::snapshot::{is_code, Sources};
-use super::{ChangedDeclaration, Consumer, EvidenceStep};
-use astria_extract::{ExtractedNode, Extraction};
+use super::{ChangedDeclaration, Consumer, CoverageIssue, EvidenceStep};
+use astria_extract::{review, ExtractedNode};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 
@@ -11,7 +11,7 @@ pub(super) struct Graph {
     incoming: HashMap<String, Vec<astria_extract::ExtractedEdge>>,
     members: HashMap<String, Vec<astria_extract::ExtractedEdge>>,
     owners: Vec<OwnerRule>,
-    pub issues: Vec<String>,
+    pub issues: Vec<CoverageIssue>,
     pub files_indexed: usize,
     pub identity: String,
     pub unresolved_edges: usize,
@@ -59,7 +59,36 @@ fn owners(files: &BTreeMap<String, Vec<u8>>) -> Vec<OwnerRule> {
         .collect()
 }
 
-pub(super) fn build(sources: Sources) -> Graph {
+pub(super) fn build_pair(before: Sources, after: Sources) -> (Graph, Graph) {
+    let (mut old, old_files) = prepare(before);
+    let (mut new, new_files) = prepare(after);
+    let mut before_parsed = Vec::new();
+    let mut after_parsed = Vec::new();
+
+    for (path, bytes) in &old_files {
+        if !is_code(path) {
+            continue;
+        }
+        let parsed = parse(path, bytes);
+        if new_files.get(path) == Some(bytes) {
+            new.record(&mut after_parsed, parsed.clone());
+        }
+        old.record(&mut before_parsed, parsed);
+    }
+    for (path, bytes) in &new_files {
+        if is_code(path) && old_files.get(path) != Some(bytes) {
+            new.record(&mut after_parsed, parse(path, bytes));
+        }
+    }
+    after_parsed.sort_by(|a, b| a.path().cmp(b.path()));
+    old.bind(before_parsed, &old_files);
+    new.bind(after_parsed, &new_files);
+    (old, new)
+}
+
+type Files = BTreeMap<String, Vec<u8>>;
+
+fn prepare(mut sources: Sources) -> (Graph, Files) {
     let mut graph = Graph {
         nodes: HashMap::new(),
         ranges: HashMap::new(),
@@ -67,149 +96,205 @@ pub(super) fn build(sources: Sources) -> Graph {
         incoming: HashMap::new(),
         members: HashMap::new(),
         owners: owners(&sources.files),
-        issues: sources.issues,
+        issues: sources
+            .issues
+            .into_iter()
+            .map(|s| CoverageIssue::new("Unavailable source", s))
+            .collect(),
         files_indexed: 0,
         identity: sources.identity,
         unresolved_edges: 0,
     };
-    let mut extractions = Vec::<Extraction>::new();
     // Use the ignore policy at each revision, not the caller's current policy.
     let mut ignore_builder = ignore::gitignore::GitignoreBuilder::new("");
     if let Some(bytes) = sources.files.get(".astriaignore") {
         for line in String::from_utf8_lossy(bytes).lines() {
             if let Err(e) = ignore_builder.add_line(None, line) {
-                graph.issues.push(format!(".astriaignore: {e}"));
+                graph.issues.push(CoverageIssue::new(
+                    "Ignore rule errors",
+                    format!(".astriaignore: {e}"),
+                ));
             }
         }
     }
     let ignores = ignore_builder.build();
     if let Err(e) = &ignores {
-        graph.issues.push(format!(".astriaignore: {e}"));
+        graph.issues.push(CoverageIssue::new(
+            "Ignore rule errors",
+            format!(".astriaignore: {e}"),
+        ));
     }
-    for (path, bytes) in sources.files {
-        if !is_code(&path) {
-            continue;
-        }
-        if ignores
-            .as_ref()
-            .is_ok_and(|m| m.matched_path_or_any_parents(&path, false).is_ignore())
-        {
-            // Exclusion is explicit coverage information: it can hide consumers,
-            // so an incomplete report must not become a successful zero-risk gate.
-            graph
-                .issues
-                .push(format!("{path}: excluded by revision .astriaignore"));
-            continue;
-        }
-        let file = Path::new(&path);
-        let ext = file
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let Some(cfg) = astria_extract::langs::get_language_for_extension(&ext) else {
-            continue;
-        };
-        if matches!(
-            ext.as_str(),
-            "vue" | "svelte" | "astro" | "vb" | "pas" | "dpr" | "dpk" | "inc"
-        ) || !cfg.compiled_in
-        {
-            graph.issues.push(format!(
+    if let Ok(ignores) = ignores {
+        sources.files.retain(|path, _| {
+            if !ignores.matched_path_or_any_parents(path, false).is_ignore() {
+                return true;
+            }
+            graph.issues.push(CoverageIssue::new(
+                "Excluded by configuration",
+                format!("{path}: excluded by revision .astriaignore"),
+            ));
+            false
+        });
+    }
+    (graph, sources.files)
+}
+
+fn parse(path: &str, bytes: &[u8]) -> Result<review::ParsedFile, CoverageIssue> {
+    let file = Path::new(path);
+    let ext = file
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let Some(cfg) = astria_extract::langs::get_language_for_extension(&ext) else {
+        return Err(CoverageIssue::new(
+            "Unsupported languages",
+            format!("{path}: no structural review parser"),
+        ));
+    };
+    if matches!(
+        ext.as_str(),
+        "vue" | "svelte" | "astro" | "vb" | "pas" | "dpr" | "dpk" | "inc"
+    ) || !cfg.compiled_in
+    {
+        return Err(CoverageIssue::new(
+            "Unsupported languages",
+            format!(
                 "{path}: {} has no byte-based structural review parser",
                 cfg.name
-            ));
-            continue;
-        }
-        let spans = match astria_extract::declaration_spans(cfg, &bytes) {
-            Ok(spans) => spans,
-            Err(e) => {
-                graph.issues.push(format!("{path}: {e}"));
-                continue;
-            }
-        };
-        match astria_extract::extract_source(file, cfg, file, &bytes) {
-            Ok(extraction) => {
-                let line_count = bytes.iter().filter(|b| **b == b'\n').count() as u32 + 1;
-                for node in &extraction.nodes {
-                    if node.node_type == "file" {
-                        graph.ranges.insert(node.id.clone(), (1, line_count));
-                    } else if matches!(
-                        node.node_type.as_str(),
-                        "function" | "class" | "test" | "constant"
-                    ) {
-                        if let Some(line) = node.source_line {
-                            let candidates: Vec<_> =
-                                spans.iter().filter(|(start, _)| *start == line).collect();
-                            if candidates.len() == 1 {
-                                graph.ranges.insert(node.id.clone(), *candidates[0]);
-                            } else {
-                                // Multiple declarations on one physical line
-                                // need byte-range identity. Never assign a class
-                                // the shorter range of its same-line method.
-                                graph.issues.push(format!(
-                                    "{path}:{line}: declaration span unavailable or ambiguous for {}",
-                                    node.label
-                                ));
-                            }
-                        }
-                    }
-                }
-                graph.files_indexed += 1;
-                extractions.push(extraction);
-            }
-            Err(e) => graph.issues.push(format!("{path}: {e}")),
-        }
+            ),
+        ));
     }
-    astria_extract::resolve_cross_file_references(&mut extractions);
-    for extraction in extractions {
-        let file = extraction.file_path.to_string_lossy().replace('\\', "/");
-        for node in extraction.nodes {
-            graph
-                .by_file
-                .entry(file.clone())
-                .or_default()
-                .push(node.id.clone());
-            graph.nodes.insert(node.id.clone(), node);
-        }
-        for edge in extraction.edges {
-            if matches!(edge.relation.as_str(), "contains" | "method") {
-                graph
-                    .members
-                    .entry(edge.source.clone())
-                    .or_default()
-                    .push(edge);
-                continue;
-            }
-            if matches!(
-                edge.relation.as_str(),
-                "calls"
-                    | "references"
-                    | "imports"
-                    | "imports_from"
-                    | "inherits"
-                    | "uses"
-                    | "depends_on"
-                    | "requires"
-            ) {
-                graph
-                    .incoming
-                    .entry(edge.target.clone())
-                    .or_default()
-                    .push(edge);
-            }
-        }
-    }
-    graph.unresolved_edges = graph
-        .incoming
-        .iter()
-        .filter(|(target, _)| !graph.nodes.contains_key(*target))
-        .map(|(_, edges)| edges.len())
-        .sum();
-    graph
+    review::parse(file, cfg, bytes)
+        .map_err(|e| CoverageIssue::new("Parse failures", format!("{path}: {e}")))
 }
 
 impl Graph {
+    fn record(
+        &mut self,
+        parsed: &mut Vec<review::ParsedFile>,
+        result: Result<review::ParsedFile, CoverageIssue>,
+    ) {
+        match result {
+            Ok(file) => parsed.push(file),
+            Err(issue) => self.issues.push(issue),
+        }
+    }
+
+    fn bind(&mut self, mut parsed: Vec<review::ParsedFile>, files: &Files) {
+        self.files_indexed = parsed.len();
+        let spans: Vec<_> = parsed
+            .iter_mut()
+            .map(|f| (std::mem::take(&mut f.spans), f.line_count))
+            .collect();
+        let extractions = review::resolve(parsed, files);
+        for (extraction, (spans, line_count)) in extractions.into_iter().zip(spans) {
+            let file = extraction.file_path.to_string_lossy().into_owned();
+            for node in extraction.nodes {
+                if node.node_type == "file" {
+                    self.ranges.insert(node.id.clone(), (1, line_count));
+                } else if matches!(
+                    node.node_type.as_str(),
+                    "function" | "class" | "method" | "test" | "constant"
+                ) {
+                    if let Some(line) = node.source_line {
+                        let start = spans.partition_point(|(first, _)| *first < line);
+                        let end = spans.partition_point(|(first, _)| *first <= line);
+                        if let [range] = &spans[start..end] {
+                            self.ranges.insert(node.id.clone(), *range);
+                        } else {
+                            let message = format!(
+                                "{file}:{line}: declaration span unavailable or ambiguous for {}",
+                                node.label
+                            );
+                            self.issues
+                                .push(CoverageIssue::new("Unmapped declarations", message));
+                        }
+                    }
+                }
+                self.by_file
+                    .entry(file.clone())
+                    .or_default()
+                    .push(node.id.clone());
+                self.nodes.insert(node.id.clone(), node);
+            }
+            for edge in extraction.edges {
+                if matches!(edge.relation.as_str(), "contains" | "method") {
+                    self.members
+                        .entry(edge.source.clone())
+                        .or_default()
+                        .push(edge);
+                    continue;
+                }
+                if crate::affected::IMPACT_RELATIONS.contains(&edge.relation.as_str()) {
+                    self.incoming
+                        .entry(edge.target.clone())
+                        .or_default()
+                        .push(edge);
+                }
+            }
+        }
+        self.unresolved_edges = self
+            .incoming
+            .iter()
+            .filter(|(target, _)| !self.nodes.contains_key(*target))
+            .map(|(_, edges)| edges.len())
+            .sum();
+    }
+
+    /// An unbound call with the spelling of a changed symbol is a coverage
+    /// gap, never a confirmed caller. Unrelated external names are counted
+    /// in unresolved_edges without invalidating every review.
+    pub fn unresolved_calls(&self, seeds: &BTreeSet<String>, snapshot: &str) -> Vec<CoverageIssue> {
+        let mut names = BTreeSet::new();
+        for id in seeds {
+            let node = &self.nodes[id];
+            let members = self
+                .members
+                .get(id)
+                .into_iter()
+                .flatten()
+                .filter(|_| node.node_type == "class")
+                .filter_map(|edge| self.nodes.get(&edge.target));
+            for symbol in std::iter::once(node).chain(members) {
+                if matches!(
+                    symbol.node_type.as_str(),
+                    "function" | "class" | "method" | "test"
+                ) {
+                    let name = symbol
+                        .label
+                        .trim_end_matches("()")
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or_default();
+                    names.insert(astria_core::ids::normalize_symbol_id(name, false));
+                }
+            }
+        }
+        let mut gaps = BTreeMap::<String, usize>::new();
+        if !names.is_empty() {
+            for (target, edges) in &self.incoming {
+                if self.nodes.contains_key(target) {
+                    continue;
+                }
+                let tail = target.rsplit("::").next().unwrap_or_default();
+                let name = astria_core::ids::normalize_symbol_id(tail, false);
+                if names.contains(&name) {
+                    let calls = edges.iter().filter(|edge| edge.relation == "calls").count();
+                    if calls > 0 {
+                        *gaps.entry(name).or_default() += calls;
+                    }
+                }
+            }
+        }
+        gaps.into_iter().map(|(name, count)| {
+            let message = format!(
+                "{snapshot}: {count} unresolved call(s) share the changed name '{name}' and may be missing from the caller list"
+            );
+            CoverageIssue::new("Unresolved calls", message)
+        }).collect()
+    }
+
     pub fn select(&self, path: &str, hunks: &[(u32, u32)], whole_file: bool) -> BTreeSet<String> {
         let ids = self.by_file.get(path).map(Vec::as_slice).unwrap_or(&[]);
         let mut selected = BTreeSet::new();

@@ -61,6 +61,7 @@ fn timestamp() -> String {
 mod export;
 #[path = "graph_update.rs"]
 mod graph_update;
+pub(crate) use graph_update::{git_head_commit, tree_is_clean};
 mod performance;
 mod profile;
 mod publish;
@@ -295,6 +296,7 @@ fn run_pipeline_inner(
                 .into(),
         ));
     }
+    let initial_head = graph_update::git_head_commit(root);
     let detected = astria_detect::detect(root, db)?;
     performance.record("discovery");
     // Registered compiler indexes, refreshed first when the project asked
@@ -340,6 +342,9 @@ fn run_pipeline_inner(
         || gws_stale > 0
         || scip_stage.changed
         || previous_configuration.as_deref() != Some(build_configuration.as_str());
+    if !needs_build {
+        graph_update::refresh_commit(root, db, initial_head.as_deref())?;
+    }
     performance.record("configuration_and_remote_freshness");
     // Reuse only a fully completed structural pass with unchanged generation,
     // policy and feedback. Enriched pipelines rerun to retry partial backend work.
@@ -442,8 +447,11 @@ fn run_pipeline_inner(
             &detected,
             &extractions,
             &deferred,
-            &build_configuration,
-            options.cli_version,
+            graph_update::Publication {
+                build_configuration: &build_configuration,
+                cli_version: options.cli_version,
+                initial_head: initial_head.as_deref(),
+            },
         )?;
         // After publish: the manifest rows it wrote must exist before their
         // per-file extraction status can land on them.

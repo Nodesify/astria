@@ -27,7 +27,7 @@ export interface UpdateOptions {
 function pipelineAgeMinutes(root: string): number | null {
   try {
     const info = graphBuildInfo(root);
-    if (!info?.graphPublishedAt) return null;
+    if (!info?.graphPublishedAt || (info.currentHead && info.recordedHead !== info.currentHead)) return null;
     const published = Number(info.graphPublishedAt);
     if (!Number.isFinite(published) || published <= 0) return null;
     return Math.round((Date.now() / 1000 - published) / 60);

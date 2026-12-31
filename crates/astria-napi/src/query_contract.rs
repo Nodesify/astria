@@ -15,6 +15,11 @@ pub struct GraphFreshnessJs {
     pub graph_built_at: Option<String>,
     pub stale_external_indexes: Vec<String>,
     pub check_milliseconds: i64,
+    pub manifest_milliseconds: i64,
+    pub discovery_milliseconds: i64,
+    pub read_hash_milliseconds: i64,
+    pub artifact_milliseconds: i64,
+    pub check_phase: Option<String>,
     pub error: Option<String>,
 }
 impl From<astria_detect::freshness::GraphFreshness> for GraphFreshnessJs {
@@ -32,6 +37,11 @@ impl From<astria_detect::freshness::GraphFreshness> for GraphFreshnessJs {
             graph_built_at: f.graph_built_at,
             stale_external_indexes: f.stale_external_indexes,
             check_milliseconds: f.check_milliseconds as i64,
+            manifest_milliseconds: f.manifest_milliseconds as i64,
+            discovery_milliseconds: f.discovery_milliseconds as i64,
+            read_hash_milliseconds: f.read_hash_milliseconds as i64,
+            artifact_milliseconds: f.artifact_milliseconds as i64,
+            check_phase: f.check_phase,
             error: f.error,
         }
     }

@@ -153,6 +153,7 @@ export const graphBuildInfo = fn('graphBuildInfo');
 export const graphFreshness = fn('graphFreshness');
 export const embeddingsSupported = fn('embeddingsSupported');
 export const verifySourceCommit = fn('verifySourceCommit');
+export const verifyReviewBase = fn('verifyReviewBase');
 export const godNodes = fn('godNodes');
 export const listCommunities = fn('listCommunities');
 export const explainNode = fn('explainNode');

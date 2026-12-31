@@ -83,6 +83,8 @@ export interface GraphStatsJs {
 }
 
 export interface GraphBuildInfoJs {
+  recordedHead: string | null;
+  currentHead: string | null;
   graphPublishedAt: string | null;
   astriaVersion: string | null;
   pipelineVersion: string | null;
@@ -98,8 +100,7 @@ export interface SourceCoverageJs {
   /** Why git could not be consulted, when it could not. */
   gitError: string | null;
   currentHead: string | null;
-  /** HEAD recorded in the graph at publication time; null on graphs built
-   *  before commit provenance was recorded. */
+  /** HEAD most recently verified against this graph on a clean checkout. */
   recordedHead: string | null;
   /** Whether the work tree has uncommitted/untracked changes, when known. */
   treeDirty: boolean | null;
@@ -171,7 +172,8 @@ export interface GraphFreshnessJs {
   status: string; added: number; modified: number; deleted: number; filesChecked: number;
   extractionOutdated: boolean; artifactsChecked: boolean; artifactsConsistent: boolean | null;
   graphGeneration: string | null; graphBuiltAt: string | null; staleExternalIndexes: string[];
-  checkMilliseconds: number; error: string | null;
+  manifestMilliseconds: number; discoveryMilliseconds: number; readHashMilliseconds: number; artifactMilliseconds: number;
+  checkMilliseconds: number; checkPhase?: 'first' | 'repeat' | 'afterEdit'; error: string | null;
 }
 export function graphFreshness(root: string): GraphFreshnessJs;
 
@@ -229,8 +231,11 @@ export interface AffectedHitJs {
 export interface AffectedResultJs {
   seed: string;
   seedLabel: string;
+  seedFile: string;
+  seedLine?: number;
   total: number;
   hits: Array<AffectedHitJs>;
+  freshness: GraphFreshnessJs;
 }
 
 export interface DiffResultJs {
@@ -405,6 +410,7 @@ export function embeddingsSupported(): boolean;
 export function graphStats(root: string): GraphStatsJs;
 export function graphBuildInfo(root: string): GraphBuildInfoJs;
 export function verifySourceCommit(root: string): SourceCoverageJs;
+export function verifyReviewBase(root: string): SourceCoverageJs;
 export function godNodes(root: string): Array<GodNodeJs>;
 export function listCommunities(root: string): CommunitiesJs;
 export function exportJsonCmd(root: string, outPath: string): void;

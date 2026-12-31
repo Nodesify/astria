@@ -124,4 +124,4 @@ Strict mode (opt-in, via `--strict` or `ASTRIA_HOOK_STRICT=1`) additionally deni
 2. Agents `query`/`explain`/`affected` instead of grepping (see [MCP tools reference](../reference/mcp-tools)); `SessionStart` puts the graph and that guidance in front of them.
 3. Git hooks, the `PostToolUse` hook (or `watch`) keep the graph fresh after edits.
 4. Repeated queries compound into `learned` edges — see [Memory and learning](./memory-and-learning).
-5. `astria usage` shows what the agent actually asked and how often the graph was stale when it answered — local counts only, no question text.
+5. `astria usage` summarizes local MCP calls, client-supplied triggers and timing. It lists calls without a current freshness check separately. It records no question text.

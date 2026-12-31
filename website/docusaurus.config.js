@@ -2,7 +2,7 @@
 // Note: type annotations allow type checking and IDE autocomplete
 
 const lightCodeTheme = require('prism-react-renderer').themes.github;
-const darkCodeTheme = require('prism-react-renderer').themes.shadesOfPurple;
+const darkCodeTheme = require('prism-react-renderer').themes.oneDark;
 
 // The shipped product version (the npm package the docs describe), not the
 // website's own version. Used by the landing-page badge.
@@ -33,8 +33,8 @@ function redirectsForMovedDocs(existingPath) {
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
-  title: 'astria',
-  tagline: 'Understand a codebase before you touch it',
+  title: 'Astria',
+  tagline: 'Local code review for staged Git changes',
   favicon: 'img/favicon.svg',
   url: 'https://nodesify.github.io',
   baseUrl: '/astria/',
@@ -52,6 +52,7 @@ const config = {
       ({
         docs: {
           sidebarPath: require.resolve('./sidebars.js'),
+          sidebarCollapsed: false,
           // The newest snapshot is the release documentation; docs tracks Next.
           lastVersion: docsVersion,
           versions: {
@@ -148,18 +149,12 @@ const config = {
       colorMode: {
         defaultMode: 'dark',
       },
-      announcementBar: {
-        id: 'release',
-        content: `astria ${docsVersion} is out — <a href="/astria/blog">read the release notes →</a>`,
-        backgroundColor: '#7c3aed',
-        textColor: '#ffffff',
-        isCloseable: true,
-      },
       metadata: [
+        { name: 'theme-color', content: '#18191b' },
         {
           name: 'description',
           content:
-            'Turn any folder into a queryable knowledge graph. Deterministic AST extraction in Rust, local embeddings, zero API keys.',
+            'Review staged Git changes locally, trace affected callers and inspect related tests. Astria was formerly @nodesify/graphify.',
         },
         {
           property: 'og:image',
@@ -177,7 +172,7 @@ const config = {
       navbar: {
         title: 'astria',
         logo: {
-          alt: 'astria logo',
+          alt: '',
           src: 'img/logo.svg',
         },
         items: [
@@ -188,29 +183,32 @@ const config = {
             label: 'Docs',
           },
           {
-            type: 'docsVersionDropdown',
+            label: 'Reference',
             position: 'left',
+            items: [
+              {label: 'CLI commands', to: '/docs/reference/cli'},
+              {label: 'MCP tools', to: '/docs/reference/mcp-tools'},
+              {label: 'Language support', to: '/docs/reference/language-support'},
+              {label: 'Troubleshooting', to: '/docs/reference/troubleshooting'},
+            ],
           },
           {
             to: '/blog',
-            label: 'Blog',
+            label: 'Releases',
             position: 'left',
           },
           {
             href: 'https://github.com/Nodesify/astria',
             label: 'GitHub',
-            position: 'right',
+            position: 'left',
           },
           {
-            to: '/docs/getting-started',
-            label: 'Get started',
+            type: 'docsVersionDropdown',
             position: 'right',
-            className: 'navbar-cta',
           },
         ],
       },
       footer: {
-        style: 'dark',
         links: [
           {
             title: 'Docs',
@@ -258,7 +256,7 @@ const config = {
                 href: 'https://www.npmjs.com/package/@nodesify/astria',
               },
               {
-                label: 'Website',
+                label: 'Nodesify',
                 href: 'https://nodesify.com',
               },
               {
@@ -272,7 +270,7 @@ const config = {
             ],
           },
         ],
-        copyright: `Copyright © ${new Date().getFullYear()} <a href="https://nodesify.com">Nodesify</a>. Built with Docusaurus.`,
+        copyright: `Copyright © ${new Date().getFullYear()} <a href="https://nodesify.com">Nodesify</a>.`,
       },
       prism: {
         theme: lightCodeTheme,

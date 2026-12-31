@@ -1,0 +1,29 @@
+diff --git a/node_modules/html-webpack-plugin/index.js b/node_modules/html-webpack-plugin/index.js
+--- a/node_modules/html-webpack-plugin/index.js
++++ b/node_modules/html-webpack-plugin/index.js
+@@ -815,5 +815,5 @@
+    * @returns {Promise<string>}
+    */
+-  postProcessHtml(
++  async postProcessHtml(
+     compiler,
+     originalHtml,
+@@ -918,9 +918,8 @@
+-            // https://www.npmjs.com/package/html-minifier-terser#options-quick-reference
++            // https://github.com/j9t/html-minifier#options-quick-reference
+             collapseWhitespace: true,
+             keepClosingSlash: true,
+             removeComments: true,
+             removeRedundantAttributes: true,
+-            removeScriptTypeAttributes: true,
+-            removeStyleLinkTypeAttributes: true,
++            removeDefaultTypeAttributes: true,
+             useShortDoctype: true,
+           };
+@@ -928,4 +927,5 @@
+     try {
+-      html = require("html-minifier-terser").minify(html, minifyOptions);
++      const { minify } = await import("html-minifier-terser");
++      html = await minify(html, minifyOptions);
+     } catch (e) {
+       const isParseError = String(e.message).indexOf("Parse Error") === 0;

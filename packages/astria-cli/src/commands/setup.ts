@@ -113,25 +113,24 @@ export function runSetup(pathArg: string, opts: SetupOptions): SetupResult {
   }
 
   let build: SetupResult['build'] = null;
-  if (opts.build) {
-    const hasGraph = existsSync(join(root, '.astria', 'db.sqlite'));
-    const fresh = hasGraph ? graphFreshness(root).status === 'fresh' : false;
-    if (!fresh) {
-      if (!opts.json) console.log('Building graph (structural, no LLM; this can take a few minutes)...');
-      const result = structuralBuild(root);
-      build = {
-        nodesAdded: Number(result.nodesAdded ?? 0),
-        edgesAdded: Number(result.edgesAdded ?? 0),
-        communities: Number(result.communities ?? 0),
-      };
-    }
+  const dbPath = join(root, '.astria', 'db.sqlite');
+  let checked = opts.build && existsSync(dbPath) ? graphFreshness(root) : null;
+  if (opts.build && checked?.status !== 'fresh') {
+    if (!opts.json) console.log('Building graph (structural, no LLM; this can take a few minutes)...');
+    const result = structuralBuild(root);
+    checked = null; // The published graph changed. Verify the new generation below.
+    build = {
+      nodesAdded: Number(result.nodesAdded ?? 0),
+      edgesAdded: Number(result.edgesAdded ?? 0),
+      communities: Number(result.communities ?? 0),
+    };
   }
 
   let graph: SetupResult['graph'] = null;
   let smoke: SetupResult['smoke'] = null;
-  if (existsSync(join(root, '.astria', 'db.sqlite'))) {
+  if (existsSync(dbPath)) {
     const stats = graphStats(root);
-    const freshness = graphFreshness(root);
+    const freshness = checked ?? graphFreshness(root);
     graph = {
       nodes: stats.nodeCount,
       edges: stats.edgeCount,
