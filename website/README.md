@@ -6,6 +6,9 @@ The [Astria documentation](https://nodesify.github.io/astria/) uses Docusaurus v
 
 ## Local development
 
+Use Node.js 22.13 or newer. Leave npm lifecycle scripts enabled so `npm ci`
+applies the dependency patches in `website/patches/`.
+
 ```bash
 cd website
 npm ci
@@ -16,6 +19,13 @@ npm run serve    # serve the production build locally
 
 Open the path printed by Docusaurus, including the `/astria/` prefix.
 Use the production build and `npm run serve` to preview the local search index.
+
+The docs build uses `html-minifier` in place of `html-minifier-terser`. The
+Docusaurus and webpack patches load it as an ES module and use its option
+names. The search plugin's selector dependencies still import `isTag` from
+`domutils`. The patch exports it from `domhandler`. When updating these
+dependencies, remove patches as upstream support lands and check the
+production build and search indexes.
 
 ## Homepage and theme
 
