@@ -4,7 +4,7 @@
 // Ported from upstream astria v8 affected.py.
 
 use rusqlite::{Connection, OptionalExtension};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use astria_core::AstriaError;
 
@@ -36,6 +36,8 @@ pub struct AffectedHit {
     pub provenance: String,
     /// File containing the referencing edge — the call site, not the definition.
     pub via_file: String,
+    /// Distinct use sites in the caller, in source order.
+    pub via_lines: Vec<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +46,7 @@ pub struct AffectedResult {
     pub seed_label: String,
     pub seed_file: String,
     pub seed_line: Option<u32>,
+    pub seed_defined: bool,
     pub total: usize,
     pub hits: Vec<AffectedHit>,
 }
@@ -54,16 +57,22 @@ struct Seed {
     file: String,
     line: Option<u32>,
     stub: bool,
+    defined: bool,
+    code: bool,
 }
 
 impl Seed {
     fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let file: String = row.get(2)?;
+        let kind: String = row.get(4)?;
         Ok(Self {
             id: row.get(0)?,
             label: row.get(1)?,
-            file: row.get(2)?,
             line: row.get(3)?,
-            stub: row.get(4)?,
+            stub: kind == "stub",
+            defined: !file.is_empty() && !matches!(kind.as_str(), "stub" | "reference"),
+            code: kind == "code",
+            file,
         })
     }
 }
@@ -93,7 +102,7 @@ fn unique(query: &str, mut choices: Vec<Seed>) -> astria_core::Result<Seed> {
 
 fn by_id(db: &Connection, id: &str) -> rusqlite::Result<Option<Seed>> {
     db.query_row(
-        "SELECT id, label, source_file, source_line, file_type = 'stub' FROM nodes WHERE id = ?1",
+        "SELECT id, label, source_file, source_line, file_type FROM nodes WHERE id = ?1",
         [id],
         Seed::read,
     )
@@ -102,7 +111,7 @@ fn by_id(db: &Connection, id: &str) -> rusqlite::Result<Option<Seed>> {
 
 fn named(db: &Connection, bare: &str) -> rusqlite::Result<Vec<Seed>> {
     db.prepare_cached(
-        "SELECT id, label, source_file, source_line, file_type = 'stub' FROM nodes
+        "SELECT id, label, source_file, source_line, file_type FROM nodes
          WHERE label COLLATE NOCASE IN (?1, ?1 || '()', '.' || ?1, '.' || ?1 || '()')
          ORDER BY id",
     )?
@@ -110,17 +119,19 @@ fn named(db: &Connection, bare: &str) -> rusqlite::Result<Vec<Seed>> {
     .collect()
 }
 
-/// A stub can own the bare ID. Resolve real definitions before considering
-/// that stub, and require uniqueness within the best matching tier.
+/// Prefer located code over string references, documentation and stubs.
+/// A qualified ID is an explicit choice, even for a reference.
 fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<Seed> {
     let exact = match by_id(db, query)? {
-        Some(node) if !node.stub => return Ok(node),
+        Some(node) if node.defined || query.contains("::") => return Ok(node),
         other => other,
     };
     let bare = query.trim_start_matches('.').trim_end_matches("()");
     let mut candidates = named(db, bare)?;
     let rank = |n: &Seed| {
         (
+            !n.defined,
+            !n.code,
             n.stub,
             n.label != query,
             n.label.trim_start_matches('.').trim_end_matches("()") != bare,
@@ -139,7 +150,7 @@ fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<Seed> {
     let suffix = format!("%/{}", path.replace('%', "\\%").replace('_', "\\_"));
     let mut files = db
         .prepare(
-            "SELECT id, label, source_file, source_line, file_type = 'stub' FROM nodes
+            "SELECT id, label, source_file, source_line, file_type FROM nodes
          WHERE source_file = ?1 OR source_file LIKE ?2 ESCAPE '\\' ORDER BY id",
         )?
         .query_map([path, &suffix], Seed::read)?
@@ -158,7 +169,7 @@ fn unique_stub(db: &Connection, seed: &Seed) -> rusqlite::Result<Option<String>>
     if !by_id(db, bare)?.is_some_and(|n| n.stub) {
         return Ok(None);
     }
-    let mut definitions = named(db, bare)?.into_iter().filter(|n| !n.stub);
+    let mut definitions = named(db, bare)?.into_iter().filter(|n| n.defined);
     let only = definitions.next().is_some_and(|n| n.id == seed.id) && definitions.next().is_none();
     Ok(only.then(|| bare.to_owned()))
 }
@@ -206,11 +217,12 @@ pub fn affected(
 
     let mut incoming = db.prepare_cached(
         "SELECT e.source, n.label, e.relation, e.confidence,
-                COALESCE(NULLIF(e.source_file, ''), n.source_file)
+                COALESCE(NULLIF(e.source_file, ''), n.source_file), e.source_line
          FROM edges e JOIN nodes n ON n.id=e.source
          WHERE e.target = ?1 AND (?2 IS NULL OR e.relation = ?2) ORDER BY e.id",
     )?;
-    let mut hits = Vec::new();
+    let mut hits = Vec::<AffectedHit>::new();
+    let mut positions = HashMap::<String, usize>::new();
     while let Some((current, d)) = frontier.pop_front() {
         if d >= depth {
             continue;
@@ -222,25 +234,51 @@ pub fn affected(
                 continue;
             }
             let id: String = row.get(0)?;
+            let via_file: String = row.get(4)?;
+            let line: Option<u32> = row.get(5)?;
+            let mut provenance: String = row.get(3)?;
+            if stub_alias.as_ref() == Some(&current) {
+                provenance = "INFERRED".into();
+            }
+            // A caller enters the BFS once. Keep repeated references to the
+            // same target or its members without expanding extra paths.
+            if let Some(&index) = positions.get(&id) {
+                let hit = &mut hits[index];
+                if hit.depth == d + 1 && hit.via_file == via_file {
+                    if relation == hit.relation {
+                        hit.via_lines.extend(line);
+                        if provenance == "INFERRED" {
+                            hit.provenance = provenance;
+                        }
+                    } else if relation == "calls" {
+                        hit.relation = relation;
+                        hit.provenance = provenance;
+                        hit.via_lines = line.into_iter().collect();
+                    }
+                }
+                continue;
+            }
             if !visited.insert(id.clone()) {
                 continue;
             }
             if d + 1 < depth {
                 frontier.push_back((id.clone(), d + 1));
             }
-            let mut provenance: String = row.get(3)?;
-            if stub_alias.as_ref() == Some(&current) {
-                provenance = "INFERRED".into();
-            }
+            positions.insert(id.clone(), hits.len());
             hits.push(AffectedHit {
                 id,
                 label: row.get(1)?,
                 depth: d + 1,
                 relation,
                 provenance,
-                via_file: row.get(4)?,
+                via_file,
+                via_lines: line.into_iter().collect(),
             });
         }
+    }
+    for hit in &mut hits {
+        hit.via_lines.sort_unstable();
+        hit.via_lines.dedup();
     }
     hits.sort_by(|a, b| (a.depth, &a.label, &a.id).cmp(&(b.depth, &b.label, &b.id)));
     Ok(AffectedResult {
@@ -248,6 +286,7 @@ pub fn affected(
         seed_label: seed.label,
         seed_file: seed.file,
         seed_line: seed.line,
+        seed_defined: seed.defined,
         total: hits.len(),
         hits,
     })

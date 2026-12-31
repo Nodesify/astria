@@ -1,7 +1,7 @@
 {
   "name": "@nodesify/astria",
   "version": "2.1.0",
-  "description": "Turn any folder into a queryable knowledge graph",
+  "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
   "mcpName": "io.github.Nodesify/astria",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -27,6 +27,9 @@
     "test": "npx tsx src/__tests__/cli.test.ts && npx tsx src/__tests__/install.test.ts && npx tsx src/__tests__/agent-text.test.ts && npx tsx src/__tests__/hooks.test.ts && npx tsx src/__tests__/hook-guard.test.ts && npx tsx src/__tests__/usage.test.ts && npx tsx src/__tests__/agent-hooks.test.ts && npx tsx src/__tests__/setup.test.ts && npx tsx src/__tests__/merge-driver.test.ts && npx tsx src/__tests__/e2e.test.ts && npx tsx src/__tests__/affected.test.ts && npx tsx src/__tests__/scip.test.ts"
   },
   "keywords": [
+    "code-review",
+    "change-impact",
+    "mcp-server",
     "knowledge-graph",
     "code-analysis",
     "tree-sitter",

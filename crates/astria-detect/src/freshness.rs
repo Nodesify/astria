@@ -42,6 +42,10 @@ pub struct GraphFreshness {
     pub deleted: usize,
     pub files_checked: usize,
     pub extraction_outdated: bool,
+    pub extraction_hash_version: Option<String>,
+    pub current_extraction_hash_version: String,
+    pub source_changes_known: bool,
+    pub version_warning: Option<String>,
     pub artifacts_checked: bool,
     pub artifacts_consistent: Option<bool>,
     pub graph_generation: Option<String>,
@@ -55,6 +59,19 @@ pub struct GraphFreshness {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_phase: Option<String>,
     pub error: Option<String>,
+}
+
+/// A newer or unrecognized ruleset cannot safely be interpreted or replaced.
+pub fn check_rules(stored: &str) -> astria_core::Result<()> {
+    let current = astria_core::EXTRACTION_HASH_VERSION;
+    let number = |s: &str| s.strip_prefix('v')?.parse::<u32>().ok();
+    if stored == current || matches!((number(stored), number(current)), (Some(a), Some(b)) if a < b)
+    {
+        return Ok(());
+    }
+    Err(astria_core::AstriaError::Graph(format!(
+        "Index rules {stored} are newer than or incompatible with running rules {current}. Align the CLI, MCP server and Git hooks before updating. The index was not replaced."
+    )))
 }
 
 pub fn inspect(db: &Connection, root: &Path, artifacts: bool) -> GraphFreshness {
@@ -105,22 +122,41 @@ pub fn inspect_with_manifest(
         })
         .ok()
     };
+    let stored = meta("extraction_hash_version");
+    let current = astria_core::EXTRACTION_HASH_VERSION;
     let mut result = GraphFreshness {
         status: "unknown".into(),
         graph_generation: meta("graph_generation"),
         graph_built_at: meta("graph_published_at"),
-        extraction_outdated: meta("extraction_hash_version").as_deref()
-            != Some(astria_core::EXTRACTION_HASH_VERSION),
+        extraction_outdated: stored.as_deref() != Some(current),
+        extraction_hash_version: stored.clone(),
+        current_extraction_hash_version: current.to_owned(),
         stale_external_indexes: meta("external_indexes_stale")
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
         ..Default::default()
     };
+    let Some(version) = stored.as_deref() else {
+        result.version_warning = Some(format!("Index rules unknown (running {current}). Check the CLI, MCP server and Git hooks before rebuilding."));
+        result.check_milliseconds = started.elapsed().as_millis() as u64;
+        return result;
+    };
+    if let Err(error) = check_rules(version) {
+        result.version_warning = Some(error.to_string());
+        result.check_milliseconds = started.elapsed().as_millis() as u64;
+        return result;
+    }
+    if result.extraction_outdated {
+        result.version_warning = Some(format!("Index rules {version}, running {current}. Align the CLI, MCP server and Git hooks, then run `astria update .`."));
+    }
+    // Compare bytes with the salt used at publication. Indexing itself still
+    // uses the running rules so upgrades invalidate cached extraction.
     let uncached = super::PublishedManifest::default();
     let entries = manifest.unwrap_or(&uncached).entries(db);
     result.manifest_milliseconds = started.elapsed().as_millis() as u64;
-    match entries.and_then(|entries| super::detect_against(root, entries)) {
+    match entries.and_then(|entries| super::detect_against(root, entries, version)) {
         Ok(detected) => {
+            result.source_changes_known = true;
             result.discovery_milliseconds = detected.discovery_milliseconds;
             result.read_hash_milliseconds = detected.read_hash_milliseconds;
             result.check_phase = manifest.and_then(|m| check_phase(m, &detected));

@@ -398,8 +398,10 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 let scope = format!("within depth {depth} via {}", relation.as_deref().unwrap_or("all impact relations"));
                 let seed_file = rel(&r.seed_file);
                 let line = r.seed_line.map(|n| format!(":{n}")).unwrap_or_default();
-                if !seed_file.is_empty() {
-                    out.push_str(&format!("Target: {seed_file}{line} [{}]\n", r.seed));
+                let location = if seed_file.is_empty() { String::new() } else { format!(" at {seed_file}{line}") };
+                out.push_str(&format!("Target: {}{location} [{}]\n", r.seed_label, r.seed));
+                if !r.seed_defined {
+                    out.push_str("No source definition found. This target is a reference only.\n");
                 }
                 if r.total == 0 {
                     out.push_str(&format!("No indexed references found for \"{}\" {scope}. Runtime dependencies may be missing.\n", r.seed_label));
@@ -426,17 +428,22 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                         h.id,
                         h.relation,
                         provenance,
-                        rel(&h.via_file)
+                        if h.via_lines.is_empty() {
+                            rel(&h.via_file)
+                        } else {
+                            let file = rel(&h.via_file);
+                            h.via_lines.iter().map(|line| format!("{file}:{line}")).collect::<Vec<_>>().join(", ")
+                        }
                     ));
                 }
                 let mut result = text_result(out);
                 result["structuredContent"] = json!({
-                    "seed": r.seed, "seedLabel": r.seed_label, "seedFile": seed_file, "seedLine": r.seed_line, "total": r.total,
+                    "seed": r.seed, "seedLabel": r.seed_label, "seedFile": seed_file, "seedLine": r.seed_line, "seedDefined": r.seed_defined, "total": r.total,
                     "depth": depth, "relation": relation,
                     "freshness": check.map(|v| v.json()).unwrap_or_else(|| json!({"status": "unknown", "checkMode": "unavailable"})),
                     "hits": r.hits.iter().map(|h| json!({
                         "id": h.id, "label": h.label, "depth": h.depth, "relation": h.relation,
-                        "provenance": h.provenance, "viaFile": rel(&h.via_file)
+                        "provenance": h.provenance, "viaFile": rel(&h.via_file), "viaLines": h.via_lines
                     })).collect::<Vec<_>>()
                 });
                 result

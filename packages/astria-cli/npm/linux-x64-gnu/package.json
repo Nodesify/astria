@@ -8,7 +8,7 @@
   "files": [
     "astria.linux-x64-gnu.node"
   ],
-  "description": "Turn any folder into a queryable knowledge graph",
+  "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
   "keywords": [
     "knowledge-graph",
     "code-analysis",

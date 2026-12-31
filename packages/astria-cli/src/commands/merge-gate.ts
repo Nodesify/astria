@@ -12,7 +12,7 @@ import { execFileSync } from 'child_process';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { graphBuildInfo, healthReport, verifyReviewBase, verifySourceCommit } from '../native';
-import { changeReview, ChangeReview, coverageGaps } from './change-review';
+import { changeReview, ReviewSummary, coverageGaps } from './change-review';
 
 const BOLD = '\x1b[1m';
 const GREEN = '\x1b[32m';
@@ -79,7 +79,7 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
     }
 
     const checks: Check[] = [];
-    let review: ChangeReview | null = null;
+    let review: ReviewSummary | null = null;
     let verifiedHead: string | null = null;
     const dbPath = join(opts.graph, '.astria', 'db.sqlite');
 
@@ -137,7 +137,7 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
         passed: extractionCurrent,
         detail: extractionCurrent
           ? `graph extracted by the current ruleset (${builtWith})`
-          : `graph was extracted with ${builtWith ?? 'an unknown version'} but this build extracts with ${currentRules ?? '?'} — run 'astria update .' to re-extract changed files`,
+          : `graph was extracted with ${builtWith ?? 'an unknown version'} but this build extracts with ${currentRules ?? '?'} — align the CLI, MCP server and Git hooks before refreshing the index`,
       });
 
       // Local edits are the subject of review. Compare the graph with HEAD
@@ -202,7 +202,7 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
         });
       } else {
         try {
-          review = changeReview(opts);
+          review = changeReview(opts, !!opts.json);
           if (!opts.base && verifiedHead && review.baseCommit !== verifiedHead) {
             throw new Error('HEAD changed after baseline verification. Retry on a stable revision.');
           }
@@ -211,7 +211,7 @@ export async function mergeGateCommand(opts: MergeGateOptions) {
             name: 'diff-risk',
             passed: riskPassed,
             detail: review.coverageComplete
-              ? `change risk ${review.score}/100 (${maxRisk === undefined ? 'advisory' : 'ceiling ' + maxRisk}); ${review.impacted} surviving consumers, ${review.directConsumers} direct, ${review.testConsumers} tests; base ${review.baseCommit}, head ${review.headCommit ?? review.afterIdentity}`
+              ? `change risk ${review.score}/100 (${maxRisk === undefined ? 'advisory' : 'ceiling ' + maxRisk}); ${review.impacted} surviving consumers, ${review.directConsumers} current direct, ${review.testConsumers} current tests; base ${review.baseCommit}, head ${review.headCommit ?? review.afterIdentity}`
               : `coverage incomplete — risk is unknown: ${coverageGaps(review).slice(0, 5).join('; ')}`,
           });
         } catch (e: any) {

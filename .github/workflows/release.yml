@@ -366,7 +366,8 @@ jobs:
     # steps, even with the environment approved.
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Allow time for both native and CLI tarballs to propagate on npm.
+    timeout-minutes: 45
     needs: [build, packed-install]
     # Must match the Environment field of the npm Trusted Publisher bindings
     # All eight packages (CLI + seven native targets) require this binding.
@@ -519,48 +520,16 @@ jobs:
               fi
             }
           fi
-      - name: Wait for npm to serve the published version
-        # The MCP Registry validates the published package's mcpName by
-        # fetching it from npm, and npm's CDN can 404 a just-published
-        # version for a while (v1.0.10 hit exactly this race). Poll until the
-        # version is visible, then hard-fail if it never is. Two minutes was
-        # not enough for v1.7.0 — npm served it seconds after the wait ended,
-        # and the Release and the registry publish were both skipped.
-        run: |
-          version=$(node -p "require('./packages/astria-cli/package.json').version")
-          for i in $(seq 1 60); do
-            if npm view "@nodesify/astria@$version" version > /dev/null 2>&1; then
-              echo "npm is serving @nodesify/astria@$version"
-              break
-            fi
-            echo "npm not serving $version yet (attempt $i/60) — waiting 10s"
-            sleep 10
-          done
-          npm view "@nodesify/astria@$version" version > /dev/null
-      - name: Prepare Homebrew formula update
-        # The tap (Nodesify/homebrew-tap) is a separate public repo this
-        # workflow cannot push to, so the formula update stays manual (see
-        # packaging/homebrew/README.md). Print the exact three lines to
-        # paste — hand-deriving them is how the tap lagged releases.
-        run: |
-          version=$(node -p "require('./packages/astria-cli/package.json').version")
-          url="https://registry.npmjs.org/@nodesify/astria/-/astria-${version}.tgz"
-          sha=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
-          echo "Paste into Nodesify/homebrew-tap Formula/astria.rb:"
-          echo "  version \"${version}\""
-          echo "  url \"${url}\""
-          echo "  sha256 \"${sha}\""
-          echo "Verify with: brew install --build-from-source nodesify/tap/astria"
+      - name: Verify published CLI archive and prepare Homebrew formula update
+        # Gate the release and MCP publication on the actual package bytes.
+        timeout-minutes: 14
+        run: node scripts/homebrew-formula.mjs
       - name: Debug npm auth failure
         if: failure()
         run: |
           [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ] && echo "OIDC endpoint: present" || echo "OIDC endpoint: MISSING"
           [ -n "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" ] && echo "OIDC request token: present" || echo "OIDC request token: MISSING"
           echo "--- npm version:"; npm --version
-          echo "--- npm logs dir:"
-          ls -t /home/runner/.npm/_logs/ 2>/dev/null | head -3
-          L=$(ls -t /home/runner/.npm/_logs/* 2>/dev/null | head -1)
-          [ -n "$L" ] && { echo "--- latest npm debug log ($L):"; cat "$L"; } || echo "none"
       - name: Extract release notes from CHANGELOG.md
         # The tag's "## [X.Y.Z]" section becomes the release body; relative
         # links are rewritten to the tag by the script. generate_release_notes

@@ -102,9 +102,9 @@ pub(crate) fn javascript_name(node: Node<'_>, source: &[u8]) -> Option<String> {
     }
 }
 
-/// Follow the value's binding, rather than an expression's private function
-/// name. Object literals retain their containing binding (exports.api.run).
-pub(crate) fn javascript_binding(node: Node<'_>, source: &[u8]) -> Option<String> {
+/// Return the complete binding and its key, including type annotations
+/// preceding a multiline function expression.
+fn binding_nodes(node: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
     let parent = node.parent()?;
     let field = match parent.kind() {
         "variable_declarator" => "name",
@@ -116,7 +116,7 @@ pub(crate) fn javascript_binding(node: Node<'_>, source: &[u8]) -> Option<String
         | "satisfies_expression"
         | "type_assertion"
         | "non_null_expression" => {
-            return javascript_binding(parent, source);
+            return binding_nodes(parent);
         }
         _ => return None,
     };
@@ -131,7 +131,12 @@ pub(crate) fn javascript_binding(node: Node<'_>, source: &[u8]) -> Option<String
     {
         return None;
     }
-    let key = parent.child_by_field_name(field)?;
+    Some((parent, parent.child_by_field_name(field)?))
+}
+
+/// Object literals retain their containing binding (exports.api.run).
+pub(crate) fn javascript_binding(node: Node<'_>, source: &[u8]) -> Option<String> {
+    let (parent, key) = binding_nodes(node)?;
     let name = javascript_name(key, source).unwrap_or_else(|| node_text(&key, source).to_string());
     if parent.kind() == "pair" {
         if let Some(prefix) = parent
@@ -223,15 +228,19 @@ pub(crate) fn walk_javascript_function<'a>(state: &mut ExtractionState<'a>, node
         ordinal += 1;
         func_id = make_node_id(&[&base_id, &ordinal.to_string()]);
     }
-    state.nodes.push(ExtractedNode {
-        id: func_id.clone(),
-        label: format!("{name}()"),
-        source_file: state.file_path.clone(),
-        source_line: Some(node.start_position().row as u32 + 1),
-        docstring: javascript_doc(*node, state.source),
-        signature: node_signature(node, state.source, state.cfg),
-        node_type: "function".to_string(),
-    });
+    let declaration = binding_nodes(*node).map_or(*node, |(binding, _)| binding);
+    state.declare(
+        &declaration,
+        ExtractedNode {
+            id: func_id.clone(),
+            label: format!("{name}()"),
+            source_file: state.file_path.clone(),
+            source_line: Some(node.start_position().row as u32 + 1),
+            docstring: javascript_doc(*node, state.source),
+            signature: node_signature(node, state.source, state.cfg),
+            node_type: "function".to_string(),
+        },
+    );
     state.edges.push(ExtractedEdge {
         source: parent_id,
         target: func_id.clone(),

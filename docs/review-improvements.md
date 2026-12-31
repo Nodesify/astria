@@ -10,6 +10,8 @@ The budget bounds the exact rendered `text`, including headers and pagination in
 
 Query validation requires a nonempty question of at most 16,384 UTF-8 bytes, BFS or DFS, depth 0–32, budget 1–100,000, and a nonnegative cursor. MCP rejects unknown arguments and invalid argument types rather than substituting defaults.
 
+An extraction rule mismatch is reported separately from source edits. A reader compares content using the salt recorded in the published manifest. Indexing uses the running rules. A newer or unrecognized format makes file counts unavailable and blocks the updated writer. Check `sourceChangesKnown` before reading counts and follow `versionWarning` when present.
+
 Freshness compares current local discovery and content hashes with the indexing manifest, including transcript sidecars. It catches added, deleted, and same-size or timestamp-preserving edits. Every scan reads the discoverable corpus. `checkMilliseconds` measures the total. `manifestMilliseconds`, `discoveryMilliseconds`, `readHashMilliseconds` and `artifactMilliseconds` break out the main stages. Bounded parallel reads preserve discovery order. `status` additionally compares database, report, and JSON artifact generations. Age is informational and does not determine source freshness. Global graphs have no single local corpus and return null query freshness. Remote document content is outside the local scan; recorded stale external indexes are disclosed separately.
 
 A query snapshot holds the published manifest for one database and generation. The working tree is read again on every query. `freshness.checkPhase` describes the first successful scan on that snapshot (`first`), an unchanged source state (`repeat`), or the first scan to observe a different set of paths or content hashes (`afterEdit`). A new generation or an evicted snapshot starts at `first` again. The comparison only labels timing samples. A repeated scan can still be stale relative to the graph.
@@ -17,6 +19,10 @@ A query snapshot holds the published manifest for one database and generation. T
 For MCP `affected` and `repo_map`, a current scan has `checkMode: "current"`. A recent observation from the same generation carries `status: "unknown"`, `checkMode: "recent"`, `ageMilliseconds` and `lastCheck`. A recent scan never counts as current in [local usage summaries](../scripts/agent-ablation/review-outcomes.md).
 
 Every indexing run writes `.astria/performance.json` with measured stage durations, source/database sizes, completion state, and whether derived artifacts were reused. Peak resident memory is measured on Linux and is null elsewhere. Query snapshot memory is an estimate of graph payload storage, excluding allocator and auxiliary index overhead.
+
+## Change reviews
+
+The Git review stores declaration coordinates when the walker emits each symbol. A one-line replacement narrows selection to the changed byte interval on each side. Distinct direct sites survive caller deduplication. Each seed and indirect consumer retains one representative path in JSON. Terminal summaries skip full chain construction and serialization. `merge-gate` and `prs` request only summary data unless the caller asks for JSON or symbol overlap.
 
 A clean update can advance the verified Git commit when the whole discovered corpus still matches and HEAD stays stable. It preserves the publication time. Local merge gates compare manifest hashes with the HEAD blobs and review the index or working tree separately.
 

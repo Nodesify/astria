@@ -6,7 +6,7 @@ use std::path::Path;
 
 pub(super) struct Graph {
     pub nodes: HashMap<String, ExtractedNode>,
-    ranges: HashMap<String, (u32, u32)>,
+    ranges: HashMap<String, review::Span>,
     by_file: BTreeMap<String, Vec<String>>,
     incoming: HashMap<String, Vec<astria_extract::ExtractedEdge>>,
     members: HashMap<String, Vec<astria_extract::ExtractedEdge>>,
@@ -192,25 +192,25 @@ impl Graph {
             let file = extraction.file_path.to_string_lossy().into_owned();
             for node in extraction.nodes {
                 if node.node_type == "file" {
-                    self.ranges.insert(node.id.clone(), (1, line_count));
+                    self.ranges.insert(
+                        node.id.clone(),
+                        review::Span {
+                            first: 1,
+                            last: line_count,
+                            start_column: 0,
+                            end_column: usize::MAX,
+                        },
+                    );
+                } else if let Some(span) = spans.get(&node.id) {
+                    self.ranges.insert(node.id.clone(), *span);
                 } else if matches!(
                     node.node_type.as_str(),
                     "function" | "class" | "method" | "test" | "constant"
                 ) {
-                    if let Some(line) = node.source_line {
-                        let start = spans.partition_point(|(first, _)| *first < line);
-                        let end = spans.partition_point(|(first, _)| *first <= line);
-                        if let [range] = &spans[start..end] {
-                            self.ranges.insert(node.id.clone(), *range);
-                        } else {
-                            let message = format!(
-                                "{file}:{line}: declaration span unavailable or ambiguous for {}",
-                                node.label
-                            );
-                            self.issues
-                                .push(CoverageIssue::new("Unmapped declarations", message));
-                        }
-                    }
+                    let message =
+                        format!("{file}: declaration span unavailable for {}", node.label);
+                    self.issues
+                        .push(CoverageIssue::new("Unmapped declarations", message));
                 }
                 self.by_file
                     .entry(file.clone())
@@ -295,7 +295,12 @@ impl Graph {
         }).collect()
     }
 
-    pub fn select(&self, path: &str, hunks: &[(u32, u32)], whole_file: bool) -> BTreeSet<String> {
+    pub fn select(
+        &self,
+        path: &str,
+        hunks: &[super::snapshot::Hunk],
+        whole_file: bool,
+    ) -> BTreeSet<String> {
         let ids = self.by_file.get(path).map(Vec::as_slice).unwrap_or(&[]);
         let mut selected = BTreeSet::new();
         if whole_file {
@@ -306,26 +311,35 @@ impl Graph {
             );
             return selected;
         }
-        for &(first, last) in hunks {
-            // Each changed line belongs to its innermost declaration. A nested
-            // method edit must not seed every sibling through its containing class.
-            for line in first..=last {
-                let candidates = ids
-                    .iter()
-                    .filter_map(|id| {
-                        self.ranges
-                            .get(id)
-                            .filter(|(a, b)| *a <= line && line <= *b)
-                            .map(|(a, b)| (id, b - a))
-                    })
-                    .collect::<Vec<_>>();
-                if let Some(minimum) = candidates.iter().map(|(_, width)| width).min() {
-                    selected.extend(
-                        candidates
-                            .iter()
-                            .filter(|(_, width)| width == minimum)
-                            .map(|(id, _)| (*id).clone()),
-                    );
+        for hunk in hunks {
+            for line in hunk.first..=hunk.last {
+                let mut matches = Vec::new();
+                for id in ids {
+                    let Some(span) = self.ranges.get(id) else {
+                        continue;
+                    };
+                    if line < span.first || line > span.last {
+                        continue;
+                    }
+                    let start = (span.first, span.start_column);
+                    let end = (span.last, span.end_column);
+                    if let Some((a, b)) = hunk.columns {
+                        // For a pure insertion the old side is a point.
+                        if (line, a) >= end || (line, b) < start || (a != b && (line, b) == start) {
+                            continue;
+                        }
+                    }
+                    matches.push((start, std::cmp::Reverse(end), id));
+                }
+                // AST spans are nested or disjoint. After ordering outer
+                // declarations first, the next range identifies a child.
+                matches.sort_unstable();
+                let mut groups = matches.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)).peekable();
+                while let Some(group) = groups.next() {
+                    if groups.peek().is_some_and(|next| next[0].1 >= group[0].1) {
+                        continue;
+                    }
+                    selected.extend(group.iter().map(|(_, _, id)| (*id).clone()));
                 }
             }
         }
@@ -349,13 +363,13 @@ impl Graph {
         let node = &self.nodes[id];
         let file = node.source_file.to_string_lossy().replace('\\', "/");
         let (owners, owner_source) = self.ownership(&file);
-        let (line, end_line) = self.ranges[id];
+        let span = self.ranges[id];
         ChangedDeclaration {
             id: id.into(),
             label: node.label.clone(),
             file,
-            line,
-            end_line,
+            line: span.first,
+            end_line: span.last,
             kind: node.node_type.clone(),
             snapshot: snapshot.into(),
             change: change.into(),
@@ -369,11 +383,14 @@ impl Graph {
         seeds: &BTreeSet<String>,
         snapshot: &str,
         after: &Graph,
+        full: bool,
     ) -> Vec<Consumer> {
-        let mut results = BTreeMap::<String, Consumer>::new();
+        let mut results = Vec::new();
         // Traverse each seed independently so every review item retains the
         // actual changed declaration and a complete supporting chain.
         for seed in seeds {
+            let mut callers = BTreeMap::<String, Consumer>::new();
+            let mut direct = HashMap::<String, Vec<EvidenceStep>>::new();
             let mut visited = HashMap::from([(seed.clone(), (0u32, 0u8))]);
             let mut queue = VecDeque::from([(
                 seed.clone(),
@@ -410,6 +427,19 @@ impl Graph {
                     let Some(node) = self.nodes.get(&edge.source) else {
                         continue;
                     };
+                    // Deduplicate graph traversal, not the source locations a
+                    // reviewer needs to inspect. Only direct edges fan out.
+                    let step = || EvidenceStep {
+                        from: edge.source.clone(),
+                        to: current.clone(),
+                        relation: edge.relation.clone(),
+                        evidence: edge.confidence.clone(),
+                        file: edge.source_file.to_string_lossy().replace('\\', "/"),
+                        line: edge.source_line,
+                    };
+                    if depth == 0 && visited.get(&edge.source).is_none_or(|(d, _)| *d != 0) {
+                        direct.entry(edge.source.clone()).or_default().push(step());
+                    }
                     let tier = weaker(&evidence, &edge.confidence).to_owned();
                     let priority = (depth + 1, evidence_weight(&tier));
                     if visited
@@ -419,17 +449,17 @@ impl Graph {
                         continue;
                     }
                     visited.insert(edge.source.clone(), priority);
-                    let mut chain = path.clone();
-                    chain.push(EvidenceStep {
-                        from: edge.source.clone(),
-                        to: current.clone(),
-                        relation: edge.relation.clone(),
-                        evidence: edge.confidence.clone(),
-                        file: edge.source_file.to_string_lossy().replace('\\', "/"),
-                        line: edge.source_line,
-                    });
+                    let mut chain = Vec::new();
+                    if full {
+                        chain.clone_from(&path);
+                        chain.push(step());
+                    }
                     let file = node.source_file.to_string_lossy().replace('\\', "/");
-                    let (owners, owner_source) = self.ownership(&file);
+                    let (owners, owner_source) = if full || depth == 0 {
+                        self.ownership(&file)
+                    } else {
+                        (Vec::new(), None)
+                    };
                     let candidate = Consumer {
                         id: node.id.clone(),
                         label: node.label.clone(),
@@ -440,18 +470,43 @@ impl Graph {
                         depth: depth + 1,
                         evidence: tier.clone(),
                         still_present: after.nodes.contains_key(&node.id),
+                        relationship: if snapshot == "after" {
+                            super::Relationship::Current
+                        } else if !after.nodes.contains_key(&node.id) {
+                            super::Relationship::CallerRemoved
+                        } else if !after.nodes.contains_key(seed) {
+                            super::Relationship::TargetRemoved
+                        } else {
+                            super::Relationship::BeforeOnly
+                        },
+                        direct_sites: Vec::new(),
                         is_test: node.node_type == "test" || is_test_file(&file),
                         owners,
                         owner_source,
                         path: chain.clone(),
                     };
-                    let key = format!("{}\0{}", seed, node.id);
-                    results.insert(key, candidate);
+                    callers.insert(node.id.clone(), candidate);
                     queue.push_back((edge.source.clone(), chain, tier, depth + 1));
                 }
             }
+            for (id, mut caller) in callers {
+                if let Some(mut sites) = direct.remove(&id) {
+                    sites.sort_unstable_by(|a, b| {
+                        (&a.file, a.line, &a.relation, &a.to, &a.evidence).cmp(&(
+                            &b.file,
+                            b.line,
+                            &b.relation,
+                            &b.to,
+                            &b.evidence,
+                        ))
+                    });
+                    sites.dedup();
+                    caller.direct_sites = sites;
+                }
+                results.push(caller);
+            }
         }
-        results.into_values().collect()
+        results
     }
 }
 

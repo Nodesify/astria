@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use astria_core::db;
 use astria_paths;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 #[derive(Debug)]
 pub struct PipelineResult {
@@ -136,6 +136,22 @@ pub fn run_pipeline_with_locked(
     )
 }
 
+/// Called with the writer lock held, before recording a run or contacting
+/// an optional enrichment backend. Includes hook, watch and profile updates.
+pub(crate) fn check_writer_rules(db: &Connection) -> astria_core::Result<()> {
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT value FROM _meta WHERE key = 'extraction_hash_version'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(version) = stored {
+        astria_detect::freshness::check_rules(&version)?;
+    }
+    Ok(())
+}
+
 fn run_pipeline_under_state_lock(
     root: &Path,
     dedup: bool,
@@ -164,6 +180,7 @@ fn run_pipeline_under_state_lock(
     let astria_dir = astria_paths::astria_dir(&root)?;
     let db_path = astria_paths::db_path(&root)?;
     let db = db::open_db(&db_path)?;
+    check_writer_rules(&db)?;
 
     // Stamp the build so stale graphs (e.g. written by an older globally
     // installed binary from a git hook) are detectable in the report.

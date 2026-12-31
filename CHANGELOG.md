@@ -6,6 +6,21 @@ this file is the per-version summary.
 
 ## [Unreleased]
 
+- `affected` prefers located code over string references. The CLI and MCP
+  show each distinct source line for repeated calls and flag missing definitions.
+- `risk` highlights up to five direct references and separates file imports,
+  related tests and historical relationships. JSON keeps direct sites and
+  representative indirect paths. Current counts refer to the new snapshot.
+- Review ties each declaration to its syntax range, including JavaScript
+  and TypeScript closures on the same line. Rust macro calls retain their
+  own lines. Run `astria update .` after upgrading to extraction rules v23.
+- Text reviews skip full path serialization. JSON includes phase timings.
+  A shared coverage gap still prevents scoring and fails strict review.
+- Source checks distinguish rule changes from file edits. Updated writers
+  refuse to replace an index produced by newer rules.
+- Releases verify the published CLI tarball against npm before generating
+  a Homebrew checksum.
+
 ## [2.1.0] — 2026-12-31
 
 - **CI upgrade:** If partial coverage should fail a check, add `--strict`

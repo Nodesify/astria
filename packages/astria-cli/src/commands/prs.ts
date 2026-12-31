@@ -2,7 +2,7 @@
 // as 'risk' and 'merge-gate'; missing Git objects or API data stay unavailable.
 import { execFileSync } from 'child_process';
 import { resolve } from 'path';
-import { changeReview, ChangeReview, coverageGaps } from './change-review';
+import { changeReview, ChangeReview, ReviewSummary, coverageGaps } from './change-review';
 
 interface GhCheck {
   name?: string; workflowName?: string; conclusion?: string | null;
@@ -20,7 +20,7 @@ interface PrReview {
   baseCommit: string; headCommit: string; ci: { state: string; failing: string[] };
   reviewState: string; mergeable: string; mergeState: string;
   worktree: string | null; size: number; files: string[];
-  review: ChangeReview | null; coverageError: string | null;
+  review: ReviewSummary | ChangeReview | null; coverageError: string | null;
   queueScore: number; reasons: string[];
 }
 
@@ -57,7 +57,7 @@ function worktrees(root: string): Map<string, string> {
   return result;
 }
 
-function reviewPr(root: string, pr: GhPR, trees: Map<string, string>): PrReview {
+function reviewPr(root: string, pr: GhPR, trees: Map<string, string>, full: boolean): PrReview {
   const result: PrReview = {
     number: pr.number, title: pr.title, author: pr.author?.login ?? 'unknown', draft: pr.isDraft,
     baseCommit: pr.baseRefOid, headCommit: pr.headRefOid, ci: checks(pr),
@@ -78,14 +78,14 @@ function reviewPr(root: string, pr: GhPR, trees: Map<string, string>): PrReview 
       throw new Error('PR files are unavailable or the PR head changed during review; retry');
     }
     result.files = detail.files.map((file) => file.path);
-    result.review = changeReview({ graph: root, base: pr.baseRefOid, head: pr.headRefOid });
+    result.review = changeReview({ graph: root, base: pr.baseRefOid, head: pr.headRefOid }, full);
     // The Git comparison is authoritative; API lists may be truncated on very
     // large PRs, but a file known by the API must exist in the analyzed diff.
     const localPaths = new Set(result.review.changedFiles.flatMap((file) => [file.oldPath, file.newPath]).filter(Boolean));
     if (result.files.some((path) => !localPaths.has(path))) {
       throw new Error('GitHub file list disagrees with the local immutable revision comparison');
     }
-    if (!result.review.coverageComplete) result.coverageError = coverageGaps(result.review).join('; ');
+    if (!result.review.coverageComplete) result.coverageError = coverageGaps(result.review).slice(0, 3).join('; ');
   } catch (error) {
     result.coverageError = `Impact unavailable: ${errorText(error)}. Ensure both PR commits and their merge base are available locally.`;
     result.review = null;
@@ -109,7 +109,7 @@ function overlaps(reviews: PrReview[]): Array<{ left: number; right: number; sym
   for (let i = 0; i < reviews.length; i++) {
     for (let j = i + 1; j < reviews.length; j++) {
       const left = reviews[i].review, right = reviews[j].review;
-      if (!left || !right) continue;
+      if (!left || !right || !('consumers' in left) || !('consumers' in right)) continue;
       const touched = (r: ChangeReview) => new Set([...r.declarations.map((d) => d.id), ...r.consumers.map((c) => c.id)]);
       const a = touched(left), b = touched(right);
       const symbols = [...a].filter((id) => b.has(id));
@@ -127,7 +127,7 @@ export async function prsCommand(count: string, opts: { graph: string; conflicts
     const fields = 'number,title,headRefName,baseRefOid,headRefOid,isDraft,author,additions,deletions,reviewDecision,statusCheckRollup,mergeable,mergeStateStatus';
     const prs: GhPR[] = JSON.parse(gh(root, ['pr', 'list', '--limit', String(limit), '--json', fields]));
     const trees = worktrees(root);
-    const ranked = prs.map((pr) => reviewPr(root, pr, trees)).sort((a,b) => b.queueScore - a.queueScore || a.number - b.number);
+    const ranked = prs.map((pr) => reviewPr(root, pr, trees, !!opts.json || opts.conflicts)).sort((a,b) => b.queueScore - a.queueScore || a.number - b.number);
     const shared = opts.conflicts ? overlaps(ranked) : [];
     if (opts.json) {
       console.log(JSON.stringify({ pullRequests: ranked, reviewOverlap: shared, overlapMeaning: 'Shared changed/affected symbols are a review coordination signal, not proof of a merge conflict.' }, null, 2));

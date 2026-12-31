@@ -693,7 +693,12 @@ fn query_graph_loaded(
         // notice answers from the past. Indexing discovery and content hashes
         // detect added files, deletions, and timestamp-preserving edits.
         if let Some(freshness) = freshness {
-            if freshness.status != "fresh" {
+            if let Some(warning) = &freshness.version_warning {
+                header.push_str(&format!(
+                    "# source freshness: {}. {warning}\n",
+                    freshness.status
+                ));
+            } else if freshness.status != "fresh" {
                 header.push_str(&format!("# source freshness: {} ({} added, {} modified, {} deleted; extraction outdated={}) — run `astria update .`\n", freshness.status, freshness.added, freshness.modified, freshness.deleted, freshness.extraction_outdated));
                 if let Some(error) = &freshness.error {
                     header.push_str(&format!("# freshness unavailable: {error}\n"));

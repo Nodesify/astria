@@ -5,14 +5,14 @@
     "url": "https://github.com/Nodesify"
   },
   "metadata": {
-    "description": "Astria: codebase knowledge graph for AI coding agents",
+    "description": "Astria for local code review and change impact analysis",
     "version": "2.1.0"
   },
   "plugins": [
     {
       "name": "astria",
       "source": "./",
-      "description": "Codebase knowledge graph: PageRank repo maps, natural-language graph queries, blast radius, and health scoring. Bundles the MCP server, the graph-first skill, and slash commands.",
+      "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
       "version": "2.1.0",
       "author": {
         "name": "Nodesify"

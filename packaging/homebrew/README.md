@@ -11,22 +11,14 @@ brew install nodesify/tap/astria
 
 ## Maintaining the tap
 
-The tap lives at <https://github.com/Nodesify/homebrew-tap> and holds a copy of
-this formula. After each release:
+Update the existing [tap formula](https://github.com/Nodesify/homebrew-tap/blob/main/Formula/astria.rb)
+with the version, URL and SHA-256 printed by the release job. Keep the tap's
+installation logic intact. The file here is an example for maintainers.
 
-1. Copy `Formula/astria.rb` into the tap's `Formula/`.
-2. Bump `url` and `version` to the new version.
-3. Recompute the checksum:
+To recover the three values, run `node scripts/homebrew-formula.mjs` from the
+published release tag. It retries the exact version for up to 12 minutes,
+downloads the CLI archive and checks its bytes against npm's SHA-512 integrity
+value. An empty or unverified download produces no formula values.
 
-   ```bash
-   npm view @nodesify/astria dist.tarball
-   curl -sL <tarball-url> | sha256sum
-   ```
-
-4. Verify locally: `brew install --build-from-source nodesify/tap/astria`.
-
-If `Nodesify/homebrew-tap` does not exist yet, create the public repo with
-`Formula/` at its root (Homebrew taps are `user/tap` → `github.com/user/homebrew-tap`).
-Once astria has enough adoption, the formula can be submitted to homebrew-core
-(see Homebrew's notable/usage acceptance criteria); until then the tap covers
-`brew search` discoverability.
+Verify the edited formula with `brew install --build-from-source nodesify/tap/astria`
+and `astria --version` before publishing the tap change.

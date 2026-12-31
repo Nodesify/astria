@@ -84,7 +84,7 @@ export function buildSessionContext(root: string, input: AgentHookInput, now = D
     'Verify important claims against source. Use astria risk for a Git diff.',
   ].join(' ');
   const map = repoMap(root, SESSION_MAP_BUDGET).text.trim();
-  return `${header}\n${guidance}\n\n${map}`;
+  return `${header}\n${freshness.versionWarning ? freshness.versionWarning + '\n' : ''}${guidance}\n\n${map}`;
 }
 
 export function sessionStartHook(): void {

@@ -9,7 +9,7 @@
     "astria.win32-x64-msvc.node",
     "DirectML.dll"
   ],
-  "description": "Turn any folder into a queryable knowledge graph",
+  "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
   "keywords": [
     "knowledge-graph",
     "code-analysis",

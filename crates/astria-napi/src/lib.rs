@@ -92,9 +92,9 @@ pub fn diagnose_graph(root: String) -> napi::Result<DiagnoseReportJs> {
 
 #[napi(object)]
 pub struct RiskReportJs {
-    /// The complete, versioned source-review record (camelCase keys).
-    pub report_json: String,
-    pub text: String,
+    pub output: String,
+    pub coverage_complete: bool,
+    pub unavailable: bool,
 }
 
 #[napi]
@@ -103,6 +103,7 @@ pub fn risk_report(
     staged: Option<bool>,
     base: Option<String>,
     head: Option<String>,
+    format: String,
 ) -> napi::Result<RiskReportJs> {
     let root_pb = PathBuf::from(&root);
     if staged.unwrap_or(false) && base.is_some() {
@@ -128,13 +129,30 @@ pub fn risk_report(
             ))
         }
     };
-    let outcome =
-        risk::review(&root_pb, &scope).map_err(|e| napi::Error::from_reason(e.to_string()))?;
-    let text = risk::render(&outcome);
+    let report = risk::review(&root_pb, &scope, format == "json")
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    // Only machine-readable output needs the path graph. Gate and PR text
+    // views consume a small internal projection of the same analysis.
+    let output = match format.as_str() {
+        "text" => report.text,
+        "json" => {
+            serde_json::to_string(&report).map_err(|e| napi::Error::from_reason(e.to_string()))?
+        }
+        "summary" => serde_json::json!({
+            "text": report.text, "score": report.score, "baseCommit": report.base_commit,
+            "headCommit": report.head_commit, "afterIdentity": report.after_identity,
+            "changedFiles": report.changed_files, "impacted": report.impacted,
+            "directConsumers": report.direct_consumers, "testConsumers": report.test_consumers,
+            "coverageComplete": report.coverage_complete, "coverageIssues": report.coverage_issues,
+            "baselineIssues": report.baseline_issues
+        })
+        .to_string(),
+        _ => return Err(napi::Error::from_reason("unknown review format")),
+    };
     Ok(RiskReportJs {
-        report_json: serde_json::to_string(&outcome)
-            .map_err(|e| napi::Error::from_reason(e.to_string()))?,
-        text,
+        output,
+        coverage_complete: report.coverage_complete,
+        unavailable: report.status == risk::ReviewStatus::Unavailable,
     })
 }
 
@@ -840,6 +858,7 @@ pub struct AffectedHitJs {
     /// from name references — direction not guaranteed).
     pub provenance: String,
     pub via_file: String,
+    pub via_lines: Vec<u32>,
 }
 
 #[napi(object)]
@@ -848,6 +867,7 @@ pub struct AffectedResultJs {
     pub seed_label: String,
     pub seed_file: String,
     pub seed_line: Option<i64>,
+    pub seed_defined: bool,
     pub total: i32,
     pub hits: Vec<AffectedHitJs>,
     pub freshness: query_contract::GraphFreshnessJs,
@@ -1691,6 +1711,7 @@ pub fn affected_node(
         seed_label: result.seed_label,
         seed_file: astria_paths::relative_display(&result.seed_file, &root_str),
         seed_line: result.seed_line.map(i64::from),
+        seed_defined: result.seed_defined,
         total: result.total as i32,
         hits: result
             .hits
@@ -1702,6 +1723,7 @@ pub fn affected_node(
                 relation: h.relation,
                 provenance: h.provenance,
                 via_file: astria_paths::relative_display(&h.via_file, &root_str),
+                via_lines: h.via_lines,
             })
             .collect(),
     })
@@ -2042,6 +2064,7 @@ pub fn cluster_only(
     let db =
         pipeline::load_graph_db(&root_pb).map_err(|e| napi::Error::from_reason(e.to_string()))?;
 
+    pipeline::check_writer_rules(&db).map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let options = astria_cluster::ClusterOptions {
         resolution: resolution.unwrap_or(0.0),
         exclude_hubs: exclude_hubs.unwrap_or(false),

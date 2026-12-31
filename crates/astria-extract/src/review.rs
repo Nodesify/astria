@@ -21,10 +21,36 @@ enum Facts {
     Other,
 }
 
+/// One-based lines, zero-based byte columns with an exclusive end.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub first: u32,
+    pub last: u32,
+    pub start_column: usize,
+    pub end_column: usize,
+}
+
+impl Span {
+    pub(crate) fn of(node: &tree_sitter::Node<'_>) -> Self {
+        let start = node.start_position();
+        let end = node.end_position();
+        Self {
+            first: start.row as u32 + 1,
+            last: end.row as u32 + u32::from(end.column != 0),
+            start_column: start.column,
+            end_column: if end.column == 0 {
+                usize::MAX
+            } else {
+                end.column
+            },
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ParsedFile {
     extraction: Extraction,
-    pub spans: Vec<(u32, u32)>,
+    pub spans: HashMap<String, Span>,
     pub line_count: u32,
     facts: Facts,
 }
@@ -63,10 +89,12 @@ pub fn parse(path: &Path, cfg: &LanguageConfig, source: &[u8]) -> Result<ParsedF
         "Python" => Facts::Python(python_infer::collect(root, source)),
         _ => Facts::Other,
     };
+    let mut spans = HashMap::new();
+    let extraction = walkers::extract_tree(path, cfg, path, source, root, Some(&mut spans));
     Ok(ParsedFile {
-        spans: walkers::declaration_spans(cfg, root),
+        spans,
         line_count: root.end_position().row as u32 + 1,
-        extraction: walkers::extract_tree(path, cfg, path, source, root),
+        extraction,
         facts,
     })
 }

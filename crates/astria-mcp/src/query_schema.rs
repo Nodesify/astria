@@ -19,6 +19,8 @@ pub(super) fn output_schema() -> Value {
         "freshness": {"type": ["object", "null"], "properties": {
             "status": {"type": "string"}, "added": {"type": "integer"}, "modified": {"type": "integer"},
             "deleted": {"type": "integer"}, "filesChecked": {"type": "integer"},
+            "sourceChangesKnown": {"type": "boolean"}, "versionWarning": {"type": ["string", "null"]},
+            "extractionHashVersion": {"type": ["string", "null"]}, "currentExtractionHashVersion": {"type": "string"},
             "extractionOutdated": {"type": "boolean"}, "artifactsChecked": {"type": "boolean"},
             "artifactsConsistent": {"type": ["boolean", "null"]}, "graphGeneration": {"type": ["string", "null"]},
             "graphBuiltAt": {"type": ["string", "null"]}, "staleExternalIndexes": {"type": "array", "items": {"type": "string"}},

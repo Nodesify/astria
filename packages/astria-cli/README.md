@@ -27,13 +27,12 @@ with both commits available, use the following range.
 astria risk --base 69ff55f --head 8e1b8af
 ```
 
-These are selected results from the 2.0.0 review.
+The first two locations in the summary are direct calls. The JSON report
+also includes indirect paths and groups repeated calls by caller.
 
 ```text
-Direct     rust_macro_token_calls()    walkers.rs:497       RESOLVED
-Direct     walk_calls()                walkers.rs:1193      RESOLVED
-Indirect   walk_javascript_function()  langs/javascript.rs:247  RESOLVED
-Coverage   incomplete
+crates/astria-extract/src/walkers.rs:497  rust_macro_token_calls() calls extract_callee_name() [RESOLVED]
+crates/astria-extract/src/walkers.rs:1193  walk_calls() calls extract_callee_name() [RESOLVED]
 ```
 
 Review the [macro handler](https://github.com/Nodesify/astria/blob/8e1b8af303fcb00cee44a288f0d9af49729aa57f/crates/astria-extract/src/walkers.rs#L497) as well as the
@@ -42,8 +41,7 @@ helper. The [JavaScript walker](https://github.com/Nodesify/astria/blob/8e1b8af3
 also appears in the graph, but its branch uses `javascript_name`. Inspect the
 branch before assuming that the Rust fix affects JavaScript.
 
-The output above uses call-site lines. The full report also identifies
-declarations and evidence paths. This diff includes a changelog edit outside
+Use `--json` for declaration ranges, all direct call sites and evidence paths. This diff includes a changelog edit outside
 the structural model. In schema version 2, this is a `partial` review with an
 unknown score. Local review exits 0 when it has usable evidence and 1 when
 review is unavailable. Use `--strict` in CI to reject partial coverage.
