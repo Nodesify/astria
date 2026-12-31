@@ -6,10 +6,14 @@ this file is the per-version summary.
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-31
+
+- **CI upgrade:** If partial coverage should fail a check, add `--strict`
+  to `astria risk`. Partial reviews now exit 0 by default and return a null
+  score. Unavailable reviews still exit 1. JSON consumers should accept
+  `schemaVersion: 2` and read `status` before using `score`.
 - `risk` groups surviving callers across both revisions, puts the source
   paths before declarations and separates shared coverage gaps from the diff.
-  JSON schema 2 distinguishes complete, partial, unavailable and empty reviews.
-  Partial reviews have a null score and exit 0 locally. Use `--strict` in CI.
   `merge-gate` and `prs` still reject unknown scores.
 - Git reviews reuse unchanged syntax facts, batch modified-file hunks and
   bind calls using each revision's own project metadata. Rule version v22
@@ -23,6 +27,8 @@ this file is the per-version summary.
   content hashes in parallel. Status shows the stage timings. `setup` skips a redundant scan when the graph is fresh.
 - `usage` reports local MCP trigger counts and median query and source-check
   times. The stale rate uses calls with a known status.
+- The redesigned documentation includes a worked change review, an interactive
+  caller graph and separate guides for local and agent workflows.
 
 ## [2.0.0] — 2026-12-20
 
@@ -1150,3 +1156,7 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [1.11.1]: https://github.com/Nodesify/astria/compare/v1.11.0...v1.11.1
 
 [1.11.2]: https://github.com/Nodesify/astria/compare/v1.11.1...v1.11.2
+
+[2.0.0]: https://github.com/Nodesify/astria/compare/v1.11.2...v2.0.0
+
+[2.1.0]: https://github.com/Nodesify/astria/compare/v2.0.0...v2.1.0
