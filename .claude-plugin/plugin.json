@@ -1,7 +1,7 @@
 {
   "name": "astria",
   "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "author": {
     "name": "Nodesify",
     "url": "https://github.com/Nodesify"

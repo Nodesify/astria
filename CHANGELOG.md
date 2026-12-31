@@ -6,6 +6,8 @@ this file is the per-version summary.
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-31
+
 - `affected` prefers located code over string references. The CLI and MCP
   show each distinct source line for repeated calls and flag missing definitions.
 - `risk` highlights up to five direct references and separates file imports,
