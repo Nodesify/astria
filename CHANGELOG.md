@@ -1177,3 +1177,5 @@ See the [GitHub releases page](https://github.com/Nodesify/astria/releases).
 [2.0.0]: https://github.com/Nodesify/astria/compare/v1.11.2...v2.0.0
 
 [2.1.0]: https://github.com/Nodesify/astria/compare/v2.0.0...v2.1.0
+
+[2.2.0]: https://github.com/Nodesify/astria/compare/v2.1.0...v2.2.0
