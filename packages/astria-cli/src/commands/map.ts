@@ -1,5 +1,5 @@
 import { repoMap } from '../native';
-import { DEFAULT_QUERY_BUDGET } from '../defaults';
+import { pageOptions } from './page';
 
 export async function mapCommand(opts: {
   graph: string;
@@ -8,13 +8,13 @@ export async function mapCommand(opts: {
   json?: boolean;
 }) {
   try {
-    const budget = parseInt(opts.budget || String(DEFAULT_QUERY_BUDGET), 10);
+    const { budget } = pageOptions(opts);
     const result = repoMap(opts.graph, budget, opts.detail);
     if (opts.json) {
-      console.log(JSON.stringify({ filesShown: result.filesShown, text: result.text }, null, 2));
+      console.log(JSON.stringify(result, null, 2));
       return;
     }
-    console.log(result.text);
+    process.stdout.write(result.text);
   } catch (e: any) {
     console.error(`Error: ${e.message || e}`);
     process.exitCode = 1;

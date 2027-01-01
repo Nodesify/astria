@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
+import { cliRelease, releaseForEntry } from './release';
 import { writeTextAtomic, withInstallLock } from './atomic';
 
 /// Bumped whenever the hook scripts change, so that the installer refreshes
@@ -406,7 +407,11 @@ export function statusGitHooks(projectDir: string): string[] {
         if (recorded !== null && !fs.existsSync(recorded)) {
           results.push(`${def.hookName}: installed, but its CLI is gone - run hook install to re-link it`);
         } else {
-          results.push(`${def.hookName}: installed`);
+          const release = releaseForEntry(recorded ?? undefined);
+          const outdated = !content.includes(VERSION_SENTINEL);
+          const warning = release !== cliRelease || outdated
+            ? ` (version mismatch or unverified, running ${cliRelease}. Align CLI and run astria hook install)` : '';
+          results.push(`${def.hookName}: installed ${release ?? 'unknown'} at ${recorded ?? 'unknown entry'}${warning}`);
         }
       } else if (hasLegacyMarker(content, def)) {
         results.push(`${def.hookName}: installed (legacy format - run hook install to migrate)`);

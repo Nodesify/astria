@@ -47,7 +47,7 @@ const files = (text, cwd) => {
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.startsWith('NODE ')) continue;
-    const m = line.match(/\bsrc=(.*?) (?:loc|community)=/);
+    const m = line.match(/\bsrc=(.*?)(?:\]\s*$| (?:loc|community)=)/);
     if (!m) continue;
     let f = m[1].replace(/:\d+(?::\d+)?$/, '').replaceAll('\\', '/');
     if (path.isAbsolute(f)) f = path.relative(cwd, f).replaceAll('\\', '/');
@@ -110,7 +110,7 @@ for (const [i, inst] of all.entries()) {
       return ranks.length ? Math.min(...ranks) : null;
     };
     const norm = (s) => s.replace(/\(\)$/, '').trim();
-    const rankedLabels = [...(q.stdout || '').matchAll(/^NODE (.+?) \[id=/gm)].map(m => norm(m[1]));
+    const rankedLabels = [...(q.stdout || '').matchAll(/^NODE (.+?) \[(?:src|id)=/gm)].map(m => norm(m[1]));
     const funcRank = rankedLabels.findIndex(l => funcs.includes(l)) + 1;
     variants[cfg.name] = {
       rank_all: rankOf(goldAll), rank_code: rankOf(goldCode), func_rank: funcRank || null,

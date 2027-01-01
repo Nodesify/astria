@@ -53,7 +53,7 @@ data only.
 {"repo":"example","task":"base..head#1","setup":"cold","mode":"astria","outcome":"completed","elapsedMs":9000,"missedConsumers":0,"falsePositives":0,"tokens":420,"stalls":0,"staleAnswers":0,"confirmedFinds":["head:src/client.ts:42"]}
 ```
 
-Use nonnegative integers. Count a stale answer only when its cited source
+Record total model input tokens across every turn in `tokens`, including follow-up tool reads. Use the same accounting convention for both modes and record cache hits separately. Do not use the bytes or token counts of the tool response as a substitute. Use nonnegative integers. Count a stale answer only when its cited source
 is out of date. For `failed` or `timeout`, keep the metadata and elapsed
 time (the full budget for timeouts). Retain any known metrics and reason in
 the raw record. Leave a missing observation absent.
@@ -68,6 +68,8 @@ search from Astria. Time saved is `100 * (searchMs - astriaMs) / searchMs`
 per completed pair. Positive savings favor Astria. A zero baseline has null
 savings and stays out of the median. Check the sample sizes and medians by
 repository and setup. Repetitions of one change still count as one change.
+
+The report separates elapsed-time savings from `medianInputTokenSavingsPercent`. The latter uses pairs with zero misses and false positives on both sides and positive baseline input. Report `correctTokenPairs` alongside that median. The proposed token goal is at least 25% median savings without worse review times, new misses or false positives. The small case list alone cannot establish savings.
 
 ## Decision after 30 days
 

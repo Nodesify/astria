@@ -1,53 +1,27 @@
+import { writePage, type PageOptions } from './page';
 import { explainNode } from '../native';
 
-export async function explainCommand(node: string, opts: { graph: string; relation?: string; json?: boolean }) {
+export async function explainCommand(node: string, opts: PageOptions & { graph: string; relation?: string; json?: boolean }) {
   try {
     const result = explainNode(opts.graph, node, opts.relation);
     if (!result) {
-      console.log(`Node "${node}" not found`);
+      writePage(`Node "${node}" not found\n`, opts);
       return;
     }
     if (opts.json) {
       console.log(JSON.stringify(result, null, 2));
       return;
     }
-    console.log(`Node: ${result.label}`);
-    console.log(`  ID: ${result.id}`);
-    // An unresolved global name (a `stub` node) has no owning file. Printing
-    // whatever file referenced it first would name a file that does not
-    // define the symbol; say so instead.
-    if (result.sourceFile) {
-      console.log(
-        `  File: ${result.sourceFile}${result.sourceLine != null ? `:${result.sourceLine}` : ''}`
-      );
-    } else {
-      console.log('  File: (no source locus — unresolved name, no single owner)');
+    const lines = [`${result.label} @ ${result.sourceFile || 'unresolved'}${result.sourceLine != null ? ':' + result.sourceLine : ''}`];
+    if (result.hyperedges?.length) lines.push(`Hyperedges: ${result.hyperedges.join(', ')}`);
+    lines.push(`Connections (${result.neighborCount})`);
+    for (const n of result.neighbors) {
+      const loc = n.neighborFile ? ` ${n.neighborFile}${n.neighborLine != null ? ':' + n.neighborLine : ''}` : '';
+      lines.push(`${n.outgoing ? '-->' : '<--'} ${n.neighborLabel} [${n.relation} ${n.confidence}]${loc}`);
     }
-    if (result.community !== null && result.community !== undefined) {
-      console.log(`  Community: ${result.community}`);
-    }
-    if (result.hyperedges && result.hyperedges.length > 0) {
-      console.log(`  Hyperedges: ${result.hyperedges.join(', ')}`);
-    }
-
-    if (opts.relation || result.neighbors.length > 0) {
-      console.log(`\nConnections (${result.neighborCount}):`);
-      for (const n of result.neighbors) {
-        const loc = n.neighborFile
-          ? n.neighborLine != null
-            ? ` (${n.neighborFile}:${n.neighborLine})`
-            : ` (${n.neighborFile})`
-          : '';
-        // Direction is the stored edge's: `-->` this node calls/imports the
-        // neighbor; `<--` the neighbor calls/imports this node.
-        const arrow = n.outgoing === false ? '<--' : '-->';
-        console.log(`  ${arrow} ${n.neighborLabel} [${n.relation}] [${n.confidence}]${loc}`);
-      }
-      if (result.neighborCount > result.neighbors.length) {
-        const remaining = result.neighborCount - result.neighbors.length;
-        console.log(`  ... and ${remaining} more`);
-      }
-    }
+    const remaining = result.neighborCount - result.neighbors.length;
+    if (remaining > 0) lines.push(`${remaining} additional connections. Filter with --relation.`);
+    writePage(lines.join('\n') + '\n', opts);
   } catch (e: any) {
     console.error(`Error: ${e.message || e}`);
     process.exitCode = 1;

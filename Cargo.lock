@@ -358,6 +358,7 @@ dependencies = [
  "petgraph",
  "rusqlite",
  "serde",
+ "sha2",
  "strsim",
  "tempfile",
  "tiktoken-rs",

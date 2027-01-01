@@ -57,6 +57,8 @@ review is unavailable. Use `--strict` in CI to reject partial coverage.
 ```sh
 astria map
 astria query "where are sessions created"
+astria query "Who calls open_db?" --budget 500
+astria query "Where is open_db defined?" --view source --json
 astria explain <node-id>
 astria affected <node-id>
 astria path <caller-id> <callee-id>
@@ -88,6 +90,8 @@ Running `astria run .` creates `.astria/` with:
 Scoped code definitions survive semantic deduplication. JS/TS assigned functions retain binding names and bodies; Python implementations take precedence over overload declarations. Queries favor complete identifiers while honoring explicit requests for tests or documentation. Static receiver matching does not infer runtime types or aliases.
 
 TypeScript member calls resolve through declared types — constructor parameter properties, typed fields, locals, and `new` initializers — including inherited members; ambiguous receivers stay unresolved, and these bindings are name/type-derived (`RESOLVED`), never compiler-proven. Interfaces are extracted with their members and dispatch to every implementing class via `dispatch` edges, marked INFERRED: possible implementations, not proven runtime calls. Member calls whose receiver type is known but whose member lives in another repository retain `receiver::type::<T>::<m>` evidence that the cross-repo global resolver links on a unique name+member match.
+
+Replace `open_db` with a project symbol. Start with compact results or choose `--view signature` for declaration details. Pass prior `snippetRefs` back with `--seen` to avoid repeating source lines. The default text budget is 700 tokens. Ask for `structured: true` over MCP to include typed records.
 
 `query --budget N` caps the full query text using `o200k_base`, including metadata. CLI and MCP share that text budget; MCP transport JSON is excluded. Budgets must fit metadata and the next complete record or the query returns an error. Use the returned `--cursor N` for the next page of node and edge records.
 

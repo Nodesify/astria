@@ -9,8 +9,10 @@ export async function queryCommand(question: string, opts: {
   directed?: boolean;
   detail?: string;
   cursor?: string;
-  noEmbed?: boolean;
+  embed?: boolean;
   seed?: string[];
+  view?: string;
+  seen?: string[];
   json?: boolean;
 }) {
   try {
@@ -27,18 +29,20 @@ export async function queryCommand(question: string, opts: {
     }
     // The native layer reads ASTRIA_EMBED at query time; the flag shares the
     // same switch so CLI and MCP callers get identical behavior.
-    if (opts.noEmbed) process.env.ASTRIA_EMBED = 'off';
+    if (opts.embed === false) process.env.ASTRIA_EMBED = 'off';
     const seeds = (opts.seed ?? []).map((s) => s.trim()).filter((s) => s.length > 0);
     const result = queryGraph(
       opts.graph,
       question,
       mode,
-      depth,
+      opts.depth === undefined && project.depth == null ? null : depth,
       budget,
       opts.directed ?? false,
       opts.detail,
       cursor,
-      seeds.length > 0 ? seeds : null
+      seeds.length > 0 ? seeds : null,
+      opts.view,
+      opts.seen,
     );
     if (opts.json) {
       console.log(
@@ -46,9 +50,14 @@ export async function queryCommand(question: string, opts: {
           {
             question,
             mode,
-            depth,
+            route: result.route,
+            view: opts.view ?? 'compact',
+            snippetRefs: result.snippetRefs,
+            suppressedLines: result.suppressedLines,
+            depth: result.route === 'path' || result.route === 'risk' ? null : opts.depth === undefined && project.depth == null
+              ? ({ callers: 1, callees: 1, definition: 0 } as Record<string, number>)[result.route] ?? depth : depth,
             budget,
-            directed: opts.directed ?? false,
+            directed: result.route === 'path' || result.route === 'callees' || !!opts.directed,
             seeds,
             nodeCount: result.nodeCount,
             edgeCount: result.edgeCount,
@@ -60,6 +69,8 @@ export async function queryCommand(question: string, opts: {
             nodes: result.nodes,
             edges: result.edges,
             renderedTokens: result.renderedTokens,
+            rankingMilliseconds: result.rankingMilliseconds,
+            renderMilliseconds: result.renderMilliseconds,
             elapsedMilliseconds: result.elapsedMilliseconds,
             snapshotEstimatedBytes: result.snapshotEstimatedBytes,
             unresolvedSeeds: result.unresolvedSeeds ?? [],

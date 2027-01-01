@@ -100,15 +100,15 @@ Builds also pick up, automatically:
 AST citations use one-based lines. Queries return qualifying relationships between all selected nodes, including relationships between seeds and cycles; depth controls node discovery. Repo maps exclude unlocated references and stubs and budget complete records using the response tokenizer. Lexical corpus data is cached per graph generation. Markdown frontmatter can set `status: current`, `resolved`, or `superseded`, plus `resolution` and `superseded_by`; document sections, chunks and enriched concepts inherit this metadata. Rendered answers disclose it, and historical documents receive less relevance unless the question asks for history.
 
 ```bash
-astria explain <node> [--graph .] [--json]      # Explain a node and its connections
-astria query <question> [--seed <symbol>]... [--dfs] [--depth 2] [--budget 2000] [--directed] [--detail high] [--cursor N] [--no-embed] [--json] [--graph .]  # BFS/DFS traversal; --seed anchors it at known symbols
-astria path <A> <B> [--directed] [--detail high] [--json] [--graph .]   # Shortest path between two concepts
-astria affected <node> [--depth 2] [--relation R] [--json] [--graph .]  # Indexed consumers within the chosen scope
-astria map [--budget 2000] [--detail high] [--json] [--graph .]  # PageRank-ranked repo map with top symbols
+astria explain <node> [--budget N] [--cursor N] [--graph .] [--json]      # Explain a node and its connections
+astria query <question> [--view compact|signature|source] [--seen <ref>]... [--seed <symbol>]... [--dfs] [--depth 2] [--budget 700] [--directed] [--detail high] [--cursor N] [--no-embed] [--json] [--graph .]  # BFS/DFS traversal; --seed anchors it at known symbols
+astria path <A> <B> [--budget N] [--cursor N] [--directed] [--detail high] [--json] [--graph .]   # Shortest path between two concepts
+astria affected <node> [--budget N] [--cursor N] [--depth 2] [--relation R] [--json] [--graph .]  # Indexed consumers within the chosen scope
+astria map [--budget 700] [--detail high] [--json] [--graph .]  # PageRank-ranked repo map with top symbols
 astria status --stats [--graph .] [--json]               # Node/edge/community counts
 astria god-nodes [--graph .] [--json]           # Highest-degree hub nodes (MCP god_nodes parity)
 astria communities [--graph .] [--json]         # Communities with labels, size, cohesion (MCP list_communities parity)
-astria explain <node> [--relation R] [--json] [--graph .]  # Filter before ranking
+astria explain <node> [--budget N] [--cursor N] [--relation R] [--json] [--graph .]  # Filter before ranking
 astria status [--graph .] [--json]              # Graph freshness, staleness, and build provenance
 astria export callflow <node> [--depth 2] [--direction out|in|both] [--out flow.md] [--graph .]  # Mermaid call graph
 astria history [--limit 20] [--graph .]        # Show recent query history
@@ -116,10 +116,24 @@ astria history [--limit 20] [--graph .]        # Show recent query history
 
 ### Query flags {#query-flags}
 
+Start with a short question. The CLI routes specific questions about definitions, incoming and outgoing calls, dependencies, directed paths and Git changes to the corresponding operation. Natural-language queries can use English or Chinese alongside code identifiers. Explicit seeds and DFS request graph traversal.
+
+```sh
+astria query "Who calls open_db?" --budget 500
+astria query "谁调用了 open_db？" --view source --json
+astria query "Where is open_db defined?" --view signature
+astria query "What changed?"
+```
+
+- `--view compact` is the default. It returns locations and relationship evidence. `--view signature` reserves room for signatures. `--view source` adds short excerpts from current indexed code files, with file and line references. A changed or unavailable source cannot supply a verified excerpt.
+- `--seen <ref>` accepts one of the previous answer's `snippetRefs`. Repeat it for multiple excerpts. These references depend on the project, index generation, file digest and lines. Only previously delivered source lines are suppressed. The client chooses which references to retain.
+- `affected`, `explain`, `path` and `risk` also accept `--budget` and `--cursor` for text. For `query` and `affected`, JSON describes the current page and includes `nextCursor`. Other commands retain complete machine-readable output. Repeat the same request with the returned offset while the source and graph stay unchanged.
+
+
 - `--seed <symbol>` — repeatable explicit entry point: a node ID, label, bare symbol name, or unique source path. Ambiguous names return candidate IDs and locations instead of choosing a declaration. Re-run with the exact candidate ID. JSON exposes complete `ambiguousSeeds` and `unresolvedSeeds`; rendered diagnostics stay within the text budget. When no explicit seed resolves, the query reports a miss rather than falling back to keywords.
 - `--dfs` — depth-first instead of breadth-first traversal
-- `--depth N` — maximum traversal depth (default 2, or `[query] depth` in `.astria.toml`; an explicit flag always wins)
-- `--budget N` — maximum query text tokens using `o200k_base`, including headers and continuation metadata (default 2000, or `[query] budget` in `.astria.toml`; an explicit flag always wins). A malformed `[query]` entry warns and falls back to the built-in default
+- `--depth N` — maximum traversal depth (calls default to 1, definitions to 0 and traversal to 2, or `[query] depth` in `.astria.toml`; an explicit flag always wins)
+- `--budget N` — maximum query text tokens using `o200k_base`, including headers and continuation metadata (default 700, or `[query] budget` in `.astria.toml`; an explicit flag always wins). A malformed `[query]` entry warns and falls back to the built-in default
 - `--directed` — follow edge direction instead of treating the graph as undirected
 - `--detail high` — fidelity tier: only `EXTRACTED`/`DECLARED` facts (a provenance-class filter, not a numeric threshold), dropping inferred, semantic and learned edges, regardless of usage-adjusted confidence scores
 - `--cursor N` — continuation cursor for truncated traversals; use the returned value, which advances through node and edge records
@@ -189,7 +203,7 @@ See [Wiki and exports](../guides/wiki-and-exports) for details.
 ```bash
 astria doctor --integrity [--graph .] [--json]
 astria health [--graph .] [--json] [--min-score <n>]
-astria risk [--graph .] [--staged | --base <ref> [--head <ref>]] [--strict] [--json]
+astria risk [--budget N] [--cursor N] [--graph .] [--staged | --base <ref> [--head <ref>]] [--strict] [--json]
 astria merge-gate [--max-age-hours 24] [--min-health <n>] [--max-risk <n>] [--staged] [--base <ref> --head <ref>] [--json]  # CI merge gate (see Team serving & CI)
 astria digest [--out .astria/digest.md] [--json]  # Engineering digest brief (see Team serving & CI)
 ```
@@ -285,7 +299,7 @@ astria setup [path] [--platform <name...>] [--all] [--scope project|user] [--no-
 astria install [--platform claude] [--all] [--scope project|user]  # Skill + MCP registration for one AI platform or all (claude, codex, gemini, cursor, copilot, aider, opencode, kiro, trae, zcode, vscode, windsurf, cline, roo, amp, pi)
 astria uninstall [--platform claude] [--all] [--scope project|user] [--purge-project] [--purge-global]
 astria hook install|uninstall|status  # Git hook management
-astria hook session-start            # Agent SessionStart hook: repo map + graph-first guidance (internal)
+astria hook session-start            # Agent SessionStart hook with freshness and query guidance (internal)
 astria hook-guard <mode>            # Editor PreToolUse guard (search | read | gemini) — installed into .claude/settings.json
 astria usage [--graph .] [--since 7d] [--json]  # Local MCP tool-call counts, stale rate and latency
 astria version [--json]             # Long-form counterpart of -V
@@ -295,6 +309,8 @@ astria merge-driver install|uninstall|run  # Gitattributes merge driver for the 
 `setup` is the one-command activation path: it detects installed agents (binaries and their configuration directories), installs the selected integrations, builds the graph when it is missing or stale, and runs a budgeted `repo_map` as a smoke test. In a git repository it also installs the post-commit/checkout/merge hooks unless `--no-git-hooks` is passed. `--no-build` stops after installation; `--platform` and `--all` override detection. It warns when `astria` is not on `PATH`, because the MCP configurations it writes name that command.
 
 `astria usage --since 7d` reads local MCP calls from `.astria/usage.jsonl`. Use durations such as `30m`, `24h` or `7d`. The file contains no questions and stays on disk. Counts cover tool calls only. They cannot identify people or measure CLI adoption. Only explicit client labels identify voluntary, required or automatic calls. Other calls are unknown. The stale rate uses calls with a known current status. The report shows the other calls separately.
+
+The context totals separate measured rendered tokens from serialized result bytes. They include truncated replies, requests for another page or more detail, and skipped source lines. Absent client usage stays unknown. MCP clients may report input and cached input separately through numeric `params._meta` keys `io.nodesify.astria/inputTokens` and `io.nodesify.astria/cachedInputTokens`. No prompts or source lines are added to the usage log.
 
 For successful local `query_graph` calls the report gives median query time and median source-check time by phase. `first` starts a new snapshot, `repeat` sees the same source state, and `afterEdit` sees a different state since the previous check on that snapshot. A newly published graph starts a new snapshot.
 
@@ -326,16 +342,11 @@ The graph compounds in value as you query it. Every query records which (seed, d
 astria doctor [--graph .] [--scope project|user] [--json]
 ```
 
-Checks Node, native loading, embedding support, executable resolution, scoped integrations, managed file integrity, permissions, git hooks, source freshness of the graph, managed Claude agent hooks and graph compatibility. Exit 1 on errors; warnings are advisory. Installation defaults to project scope. Project and global data deletion are separate options; the combined `--purge` option is removed. See [Install, upgrade and remove Astria](../guides/installation-lifecycle) for setup, recovery and package removal.
+Checks the packaged CLI and native release, the executable on PATH, recorded Git hook targets, Node, native loading, embedding support, executable resolution, scoped integrations, managed file integrity, permissions, git hooks, source freshness of the graph, managed Claude agent hooks and graph compatibility. Exit 1 on errors; warnings are advisory. Installation defaults to project scope. Project and global data deletion are separate options; the combined `--purge` option is removed. See [Install, upgrade and remove Astria](../guides/installation-lifecycle) for setup, recovery and package removal.
 
 ## Retrieval explanations and refresh recommendations
 
-Query nodes include `retrievalReason` in structured output and a `retrieval:` line
-in rendered text. This identifies query relevance, traversal neighbors, or an
-unresolved endpoint; it is separate from relationship evidence and is not a
-calibrated correctness score. Located code declarations win relevance/distance
-ties over file hubs unless file preference is requested. Explanations count
-against the rendered token budget.
+Query JSON reports `retrievalReason` and optional `matchLine`. A match near a declaration is a navigation hint. Only recorded edges carry relationship evidence. Compact text keeps the locations and leaves the detailed ranking fields in JSON.
 
 `astria status --json` includes a `recommendations` array. Regenerate stale SCIP
 indexes from current source and reimport them with `astria add --scip <index-file>`;

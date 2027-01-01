@@ -13,12 +13,14 @@ const SUGGESTION_COUNT: usize = 3;
 mod render;
 mod result;
 mod scoring;
+mod source;
+pub use source::{expand, View};
 mod store;
 pub use result::{AmbiguousSeed, QueryEdge, QueryNode, QueryResponse, SeedCandidate};
 
-#[allow(unused_imports)]
-pub use render::count_response_tokens;
 pub(crate) use render::*;
+#[allow(unused_imports)]
+pub use render::{budgeted_page, count_response_tokens};
 pub(crate) use scoring::*;
 pub(crate) use store::*;
 #[derive(Debug)]
@@ -403,7 +405,8 @@ fn query_graph_loaded(
         }
     }
 
-    let terms: Vec<String> = question.split_whitespace().map(|s| s.to_string()).collect();
+    let ranking = std::time::Instant::now();
+    let terms = source::query_terms(question);
     let scored_nodes = score_nodes(&loaded, &terms);
     let mut scored = scored_nodes.ranked;
     // Opt-in hard floor for SEMANTIC edges; 0.0 keeps every edge (the
@@ -456,6 +459,11 @@ fn query_graph_loaded(
         });
     }
 
+    let body_hits = if has_explicit_seeds || scored_nodes.entry_intent {
+        HashMap::new()
+    } else {
+        source::rerank(&loaded, question, &terms, &mut scored, freshness)
+    };
     if scored.is_empty() && explicit_seed_nodes.is_empty() {
         let suggestions = nearest_labels(&loaded, question, SUGGESTION_COUNT);
         let msg = if suggestions.is_empty() {
@@ -499,6 +507,7 @@ fn query_graph_loaded(
         .any(|(_, cosine)| semantic_seed_score(*cosine) >= SEMANTIC_SEED_FLOOR);
     if seed_floor_enabled()
         && explicit_seed_nodes.is_empty()
+        && body_hits.is_empty()
         && !semantic_qualifies
         && !docs_majority
         && !scored_nodes.entry_intent
@@ -672,17 +681,10 @@ fn query_graph_loaded(
         }
     }
 
-    let seed_labels: Vec<String> = seed_nodes
-        .iter()
-        .map(|&idx| display_label(&loaded.graph[idx]))
-        .collect();
-
     let mut header = format!(
-        "Traversal: {} depth={}{} | Start: {:?} | {} nodes found\n\n",
+        "{} depth={depth}{} | {} nodes\n",
         mode.to_uppercase(),
-        depth,
         if directed { " directed" } else { "" },
-        seed_labels,
         visited.len()
     );
     if let Some(timestamp) = graph_built_at {
@@ -729,10 +731,7 @@ fn query_graph_loaded(
     // a JSON-reading agent gets the field, a text consumer must not miss
     // that part of their request was dropped.
     if !unresolved_seeds.is_empty() {
-        header.push_str(&format!(
-            "# unresolved seeds (no matching node): {}\n",
-            unresolved_seeds.join(", ")
-        ));
+        header.push_str(&unresolved_text(&unresolved_seeds, budget));
     }
     header.push_str(&ambiguity_text(&ambiguous_seeds, budget));
     let relevance: HashMap<NodeIndex, f64> = scored.iter().map(|(s, i)| (*i, *s)).collect();
@@ -747,6 +746,8 @@ fn query_graph_loaded(
             }
         }
     }
+    let ranking_milliseconds = ranking.elapsed().as_millis() as u64;
+    let rendering = std::time::Instant::now();
     let mut response = subgraph_to_text(
         &loaded,
         &visited,
@@ -761,6 +762,14 @@ fn query_graph_loaded(
         &header,
     )?;
 
+    response.ranking_milliseconds = ranking_milliseconds;
+    response.render_milliseconds = rendering.elapsed().as_millis() as u64;
+    for n in &mut response.nodes {
+        if let Some(line) = loaded.id_to_idx.get(&n.id).and_then(|i| body_hits.get(i)) {
+            n.retrieval_reason = format!("source match L{line}");
+            n.match_line = Some(*line);
+        }
+    }
     log_query(db, question, &response.text);
     record_query_pairs(db, &loaded, &seed_nodes, &visited, question);
 
@@ -928,7 +937,7 @@ pub use learned::normalize_question;
 pub use learned::promote_learned_edges;
 pub(crate) use learned::*;
 pub use paths::find_shortest_path;
-pub use repo_map::repo_map;
+pub use repo_map::{repo_map, repo_map_with_header};
 
 #[cfg(test)]
 mod tests {

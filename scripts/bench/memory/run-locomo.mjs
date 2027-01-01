@@ -49,7 +49,7 @@ function parseArgs(argv) {
 function parseAnswer(text) {
   const files = [];
   const seen = new Set();
-  for (const m of text.matchAll(/^NODE .+? \[id=.*? src=(\S+?) community=/gm)) {
+  for (const m of text.matchAll(/^NODE .+? \[src=(.+)\]$/gm)) {
     const f = m[1].replace(/:\d+$/, '').toLowerCase();
     if (f && !seen.has(f)) { seen.add(f); files.push(f); }
   }

@@ -18,6 +18,15 @@ export interface UsageEntry {
   phase?: Phase;
   queryMs?: number;
   checkMs?: number;
+  renderedTokens?: number;
+  responseBytes?: number;
+  truncated?: boolean;
+  expanded?: boolean;
+  suppressedLines?: number;
+  rankingMilliseconds?: number;
+  renderMilliseconds?: number;
+  inputTokens?: number;
+  cachedInputTokens?: number;
 }
 
 /** `.astria/usage.jsonl` is written by the MCP server and read by `astria usage`. */
@@ -53,6 +62,8 @@ export function readUsage(root: string): UsageEntry[] {
     try {
       const value = JSON.parse(line);
       if (typeof value?.ts !== 'number' || typeof value?.tool !== 'string' || typeof value?.ms !== 'number') continue;
+      const number = (name: string) =>
+        Number.isSafeInteger(value[name]) && value[name] >= 0 ? value[name] as number : undefined;
       entries.push({
         ts: value.ts,
         tool: value.tool,
@@ -63,6 +74,15 @@ export function readUsage(root: string): UsageEntry[] {
         phase: phases.includes(value.phase) ? value.phase : undefined,
         queryMs: value.queryMs,
         checkMs: value.checkMs,
+        renderedTokens: number('renderedTokens'),
+        responseBytes: number('responseBytes'),
+        suppressedLines: number('suppressedLines'),
+        rankingMilliseconds: number('rankingMilliseconds'),
+        renderMilliseconds: number('renderMilliseconds'),
+        inputTokens: number('inputTokens'),
+        cachedInputTokens: number('cachedInputTokens'),
+        truncated: value.truncated === true,
+        expanded: value.expanded === true,
       });
     } catch {
       // Skip malformed lines instead of failing the whole report.
@@ -97,6 +117,11 @@ export interface UsageSummary {
   failed: number;
   byTrigger: Record<Trigger, number>;
   queryTimings: Array<{ phase: Phase; count: number; medianMs: number; medianCheckMs: number }>;
+  context: {
+    measured: number; renderedTokens: number; responseBytes: number; truncated: number; expanded: number;
+    suppressedLines: number; inputTokens: number | null; cachedInputTokens: number | null;
+    medianRankingMs: number | null; medianRenderMs: number | null;
+  };
   averageMs: number;
 }
 
@@ -116,10 +141,29 @@ export function summarize(entries: UsageEntry[], sinceSeconds: number, nowSecond
   let total = 0;
   let stale = 0;
   let totalMs = 0;
+  const ranking: number[] = [];
+  const rendering: number[] = [];
+  const context: UsageSummary['context'] = {
+    measured: 0, renderedTokens: 0, responseBytes: 0, truncated: 0, expanded: 0,
+    suppressedLines: 0, inputTokens: null, cachedInputTokens: null, medianRankingMs: null, medianRenderMs: null,
+  };
   for (const entry of entries) {
     if (entry.ts < cutoff) continue;
     total++;
     totalMs += entry.ms;
+    if (entry.renderedTokens != null) {
+      context.measured++;
+      context.renderedTokens += entry.renderedTokens;
+    }
+    context.responseBytes += entry.responseBytes ?? 0;
+    if (entry.expanded) context.expanded++;
+    if (entry.truncated) context.truncated++;
+    context.suppressedLines += entry.suppressedLines ?? 0;
+    for (const key of ['inputTokens', 'cachedInputTokens'] as const) {
+      if (entry[key] != null) context[key] = (context[key] ?? 0) + entry[key];
+    }
+    if (entry.rankingMilliseconds != null) ranking.push(entry.rankingMilliseconds);
+    if (entry.renderMilliseconds != null) rendering.push(entry.renderMilliseconds);
     byTrigger[entry.trigger ?? 'unknown']++;
     if (entry.failed) failed++;
     if (typeof entry.stale === 'boolean') freshnessKnown++;
@@ -135,7 +179,10 @@ export function summarize(entries: UsageEntry[], sinceSeconds: number, nowSecond
     }
     byTool.set(entry.tool, (byTool.get(entry.tool) ?? 0) + 1);
   }
+  if (ranking.length) context.medianRankingMs = median(ranking);
+  if (rendering.length) context.medianRenderMs = median(rendering);
   return {
+    context,
     sinceSeconds,
     total,
     byTool: [...byTool.entries()]

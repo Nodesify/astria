@@ -22,7 +22,7 @@ export function registerHookCommand(program: Command) {
 
   hook
     .command('session-start')
-    .description('Agent SessionStart hook: inject a budgeted repo map and graph-first guidance (internal use)')
+    .description('Agent SessionStart hook: show graph freshness and query guidance (internal use)')
     .option('--managed', 'Installed by astria; ignored by the hook itself')
     .action(() => {
       sessionStartHook();

@@ -116,7 +116,54 @@ pub struct PublishedManifest {
 }
 
 impl PublishedManifest {
-    fn entries(&self, db: &Connection) -> astria_core::Result<&BTreeMap<String, FileEntry>> {
+    /// Only expose a bounded, indexed code file matching this publication.
+    /// The path comes from graph data. Reject links in every component.
+    pub fn verified_code(
+        &self,
+        root: &Path,
+        relative: &str,
+        remaining: &mut u64,
+    ) -> Option<(String, &str)> {
+        use astria_core::security::{confine_to_root, is_noise_path, is_sensitive_path};
+        let entry = self.rows.get()?.get(relative)?;
+        if entry.file_type != FileType::Code
+            || entry.size_bytes > (*remaining).min(512 * 1024)
+            || relative.contains(':')
+            || relative.starts_with(".astria/")
+            || is_sensitive_path(relative)
+            || is_noise_path(relative)
+        {
+            return None;
+        }
+        let path = confine_to_root(root, relative, root)?;
+        let mut current = root.to_owned();
+        for part in path.strip_prefix(root).ok()?.components() {
+            current.push(part);
+            let meta = std::fs::symlink_metadata(&current).ok()?;
+            if meta.is_symlink() || (!meta.is_dir() && !meta.is_file()) {
+                return None;
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes() & 0x400 != 0 {
+                    return None;
+                }
+            }
+        }
+        if !path.is_file() || path.metadata().ok()?.len() != entry.size_bytes {
+            return None;
+        }
+        *remaining -= entry.size_bytes;
+        let bytes = std::fs::read(path).ok()?;
+        let digest = hash_bytes(&bytes, astria_core::EXTRACTION_HASH_VERSION);
+        if entry.content_hash.split(':').next()? != digest {
+            return None;
+        }
+        Some((String::from_utf8(bytes).ok()?, &entry.content_hash))
+    }
+
+    pub fn entries(&self, db: &Connection) -> astria_core::Result<&BTreeMap<String, FileEntry>> {
         if let Some(entries) = self.rows.get() {
             return Ok(entries);
         }

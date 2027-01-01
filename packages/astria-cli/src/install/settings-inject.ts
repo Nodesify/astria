@@ -549,7 +549,7 @@ const MCP_TARGETS: Partial<Record<McpFlavor, {
   pi: { configPath: '.mcp.json', serverPath: ['mcpServers', 'astria'] },
 };
 
-export function inspectAgentMcp(root: string, flavor: McpFlavor): { file: string; present: boolean; managed: boolean } {
+export function inspectAgentMcp(root: string, flavor: McpFlavor): { file: string; present: boolean; managed: boolean; legacy?: boolean } {
   if (flavor === 'codex') {
     const file = codexConfigPath(root);
     let text: string;
@@ -561,7 +561,8 @@ export function inspectAgentMcp(root: string, flavor: McpFlavor): { file: string
   const file = path.join(root, target.configPath);
   const data = readJson(file, { jsonc: flavor === 'vscode' });
   const entry = target.serverPath.reduce((node: any, key: string) => node?.[key], data);
-  return { file, present: !!entry, managed: isInstallerServer(entry) };
+  const command = Array.isArray(entry?.command) ? entry.command[0] : entry?.command;
+  return { file, present: !!entry, managed: isInstallerServer(entry), legacy: command === 'nodesify-graphify' };
 }
 const LEGACY_MCP_SERVER_NAME = 'graphify';
 

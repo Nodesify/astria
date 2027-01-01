@@ -1,6 +1,7 @@
+import { writePage, type PageOptions } from './page';
 import { findPath } from '../native';
 
-export async function pathCommand(source: string, target: string, opts: {
+export async function pathCommand(source: string, target: string, opts: PageOptions & {
   graph: string;
   directed?: boolean;
   detail?: string;
@@ -18,7 +19,7 @@ export async function pathCommand(source: string, target: string, opts: {
       );
       return;
     }
-    console.log(result.text);
+    writePage(result.text, opts);
   } catch (e: any) {
     console.error(`Error: ${e.message || e}`);
     process.exitCode = 1;

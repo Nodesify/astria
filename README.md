@@ -67,13 +67,15 @@ Intel Mac (`darwin-x64`), musl Linux and `windows-arm64` builds omit local embed
 astria run .                                # build .astria/
 astria map                                  # orient by source modules
 astria query "where is request authentication implemented"
+astria query "Who calls open_db?" --budget 500
+astria query "Where is open_db defined?" --view source --json
 astria explain <node-id>                     # inspect a returned symbol
 astria path <caller-id> <callee-id>           # follow relationships
 astria affected <node-id>                    # assess a proposed change
 astria update .                              # refresh after editing
 ```
 
-Use node IDs returned by the graph. Confirm important results against the linked source: name-derived call/import bindings are `RESOLVED`, and ambiguous targets remain `INFERRED`. `--detail high` restricts traversal to `EXTRACTED`/`DECLARED` facts. `affected` reports graph reachability; it cannot prove runtime behavior.
+Substitute a symbol from your project for `open_db`. Use `--view signature` for declaration details or `--view source` for short excerpts verified against the index. Reuse `snippetRefs` with `--seen` to skip lines you have read. The default text budget is 700 tokens. Use `--json` for node IDs and follow `nextCursor` when you need more results. Confirm important results against the linked source: name-derived call/import bindings are `RESOLVED`, and ambiguous targets remain `INFERRED`. `--detail high` restricts traversal to `EXTRACTED`/`DECLARED` facts. `affected` reports graph reachability; it cannot prove runtime behavior.
 
 Exclude files with `.astriaignore` (gitignore syntax). Graphs and reports live under `.astria/`; read `graph_report.md` for orientation. Unchanged source reuses extraction caches, while updates reconcile references across the current corpus. After upgrading, align the CLI, MCP server and Git hooks before running `astria update .`. Check `astria status` for the running and indexed rule versions.
 

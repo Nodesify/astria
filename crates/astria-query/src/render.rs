@@ -204,87 +204,6 @@ pub(crate) fn subgraph_to_text(
             .then_with(|| na.id.cmp(&nb.id))
     });
 
-    let mut records = Vec::new();
-    let mut node_records = Vec::new();
-    for idx in &node_list {
-        let idx = *idx;
-        let node = &loaded.graph[idx];
-        let comm = node.community.map_or("?".to_string(), |c| c.to_string());
-        let loc = match node.source_line {
-            Some(line) => format!("{}:{}", loaded.display_path(&node.source_file), line),
-            None => loaded.display_path(&node.source_file),
-        };
-        let label = display_label(node);
-        let mut line = if node.source_file.is_empty()
-            && matches!(node.file_type.as_str(), "stub" | "reference")
-        {
-            format!("UNRESOLVED {label}\n")
-        } else {
-            format!(
-                "NODE {} [id={} src={} community={}]\n",
-                label, node.id, loc, comm
-            )
-        };
-        let retrieval_reason = if node.source_file.is_empty() {
-            "unresolved relationship endpoint".to_string()
-        } else if relevance.get(&idx).copied().unwrap_or(0.0) > 0.0 {
-            "query relevance (lexical or embedding evidence)".to_string()
-        } else if let Some(hops) = distance.get(&idx) {
-            format!("graph neighbor: {hops} hops from a seed")
-        } else {
-            "graph traversal neighbor".to_string()
-        };
-        line.push_str(&format!("  retrieval: {retrieval_reason}\n"));
-        // Chunked bodies cite their covered line range so agents can quote
-        // exact spans; harness parsers only read the src= token, so the
-        // range rides on its own line.
-        if node.file_type == "chunk" {
-            if let (Some(start), Some(doc)) = (node.source_line, &node.docstring) {
-                let end = start + doc.lines().count() as i64 - 1;
-                line.push_str(&format!("  span: L{start}-L{end}\n"));
-            }
-        }
-        if let Some(sig) = &node.signature {
-            if let Some(lifecycle) = sig.strip_prefix("astria-document: ") {
-                line.push_str(&format!("  lifecycle: {lifecycle}\n"));
-            } else {
-                let short: String = sig.chars().take(140).collect();
-                line.push_str(&format!("  sig: {}\n", short));
-            }
-        }
-        if node
-            .signature
-            .as_ref()
-            .is_none_or(|s| s.starts_with("astria-document: "))
-        {
-            if let Some(ref doc) = node.docstring {
-                if !doc.is_empty() {
-                    let summary: String = doc.chars().take(200).collect();
-                    line.push_str(&format!("  summary: {}\n", summary));
-                }
-            }
-        }
-        node_records.push(QueryNode {
-            retrieval_reason,
-            id: node.id.clone(),
-            label,
-            file_type: node.file_type.clone(),
-            source_file: loaded.display_path(&node.source_file),
-            source_line: node.source_line,
-            community: node.community,
-            signature: node
-                .signature
-                .as_ref()
-                .map(|s| s.chars().take(140).collect()),
-            summary: node
-                .docstring
-                .as_ref()
-                .map(|s| s.chars().take(200).collect()),
-        });
-        records.push(line);
-    }
-    let mut edge_records = Vec::new();
-    let mut typed_edges = Vec::new();
     let mut edge_list = edges_seen.to_vec();
     edge_list.sort_by(|&a, &b| {
         let key = |edge| {
@@ -295,6 +214,12 @@ pub(crate) fn subgraph_to_text(
                 .unwrap_or(0.0)
                 .max(relevance.get(&target).copied().unwrap_or(0.0));
             (
+                // A link between two matches explains more than a file containing one.
+                u8::from(relevance.contains_key(&source) && relevance.contains_key(&target)),
+                u8::from(matches!(
+                    loaded.graph[edge].relation.as_str(),
+                    "calls" | "uses" | "imports" | "references"
+                )),
                 score,
                 &loaded.graph[source].id,
                 &loaded.graph[target].id,
@@ -303,14 +228,26 @@ pub(crate) fn subgraph_to_text(
         };
         let ka = key(a);
         let kb = key(b);
-        kb.0.total_cmp(&ka.0)
-            .then_with(|| ka.1.cmp(kb.1))
-            .then_with(|| ka.2.cmp(kb.2))
+        kb.0.cmp(&ka.0)
+            .then_with(|| kb.1.cmp(&ka.1))
+            .then_with(|| kb.2.total_cmp(&ka.2))
             .then_with(|| ka.3.cmp(kb.3))
+            .then_with(|| ka.4.cmp(kb.4))
+            .then_with(|| ka.5.cmp(kb.5))
             .then_with(|| a.index().cmp(&b.index()))
     });
-    for &edge_id in &edge_list {
-        if let Some((src_idx, tgt_idx)) = loaded.graph.edge_endpoints(edge_id) {
+    // A cursor is an offset in the stable node/edge order, independent of
+    // budget and display detail. Only materialize the requested page.
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let total = node_list.len() + edge_list.len();
+    let nodes_before = |pos: usize| (pos - (pos / 3).min(edge_list.len())).min(node_list.len());
+    let (text, next_cursor) = budgeted_page(header, total, skip_records, token_budget, |pos| {
+        let n = nodes_before(pos);
+        let e = pos - n;
+        if e < edge_list.len() && (n == node_list.len() || pos % 3 == 2) {
+            let edge_id = edge_list[e];
+            let (src_idx, tgt_idx) = loaded.graph.edge_endpoints(edge_id).unwrap();
             let src = &loaded.graph[src_idx];
             let tgt = &loaded.graph[tgt_idx];
             let edge = &loaded.graph[edge_id];
@@ -331,7 +268,7 @@ pub(crate) fn subgraph_to_text(
                 display_label(tgt),
                 loc
             );
-            typed_edges.push(QueryEdge {
+            edges.push(QueryEdge {
                 source: src.id.clone(),
                 target: tgt.id.clone(),
                 relation: edge.relation.clone(),
@@ -340,59 +277,141 @@ pub(crate) fn subgraph_to_text(
                 source_file: loaded.display_path(&edge.source_file),
                 source_line: edge.source_line,
             });
-            edge_records.push(line);
+            return line;
         }
-    }
-    // Fixed interleaving keeps relationships on the first page while the
-    // cursor still addresses every complete node and edge exactly once.
-    let mut interleaved = Vec::with_capacity(records.len() + edge_records.len());
-    enum Record {
-        Node(QueryNode),
-        Edge(QueryEdge),
-    }
-    let mut typed = Vec::with_capacity(records.len() + edge_records.len());
-    let mut nodes = records.into_iter().zip(node_records);
-    let mut edges = edge_records.into_iter().zip(typed_edges);
-    loop {
-        let before = interleaved.len();
-        for (text, node) in nodes.by_ref().take(2) {
-            interleaved.push(text);
-            typed.push(Record::Node(node));
+        let idx = node_list[n];
+        let node = &loaded.graph[idx];
+        let label = display_label(node);
+        let mut loc = loaded.display_path(&node.source_file);
+        if let Some(l) = node.source_line {
+            loc.push_str(&format!(":{l}"));
         }
-        for (text, edge) in edges.by_ref().take(1) {
-            interleaved.push(text);
-            typed.push(Record::Edge(edge));
+        let mut line = if node.source_file.is_empty()
+            && matches!(node.file_type.as_str(), "stub" | "reference")
+        {
+            format!("UNRESOLVED {label}\n")
+        } else {
+            format!("NODE {label} [src={loc}]\n")
+        };
+        let retrieval_reason = if node.source_file.is_empty() {
+            "unresolved relationship endpoint".to_string()
+        } else if relevance.get(&idx).copied().unwrap_or(0.0) > 0.0 {
+            "query relevance (lexical or embedding evidence)".to_string()
+        } else if let Some(hops) = distance.get(&idx) {
+            format!("graph neighbor: {hops} hops from a seed")
+        } else {
+            "graph traversal neighbor".to_string()
+        };
+        if node.file_type == "chunk" {
+            if let (Some(start), Some(doc)) = (node.source_line, &node.docstring) {
+                let end = start + doc.lines().count() as i64 - 1;
+                line.push_str(&format!("  span: L{start}-L{end}\n"));
+            }
         }
-        if interleaved.len() == before {
-            break;
+        if let Some(lifecycle) = node
+            .signature
+            .as_deref()
+            .and_then(|s| s.strip_prefix("astria-document: "))
+        {
+            line.push_str(&format!("  lifecycle: {lifecycle}\n"));
         }
-    }
-    let (text, next_cursor) = render_page(header, &interleaved, skip_records, token_budget)?;
-    let end = next_cursor.unwrap_or(typed.len());
-    let mut response = QueryResponse {
+        nodes.push(QueryNode {
+            retrieval_reason,
+            match_line: None,
+            id: node.id.clone(),
+            label,
+            file_type: node.file_type.clone(),
+            source_file: loaded.display_path(&node.source_file),
+            source_line: node.source_line,
+            community: node.community,
+            signature: node
+                .signature
+                .as_ref()
+                .map(|s| s.chars().take(140).collect()),
+            summary: node
+                .docstring
+                .as_ref()
+                .map(|s| s.chars().take(200).collect()),
+        });
+        line
+    })?;
+    // The final candidate may have been rejected by the exact token check.
+    let end = next_cursor.unwrap_or(total);
+    let kept_nodes = nodes_before(end) - nodes_before(skip_records);
+    nodes.truncate(kept_nodes);
+    edges.truncate(end - skip_records - kept_nodes);
+    Ok(QueryResponse {
         text,
         next_cursor,
+        nodes,
+        edges,
         ..Default::default()
-    };
-    for record in typed
-        .into_iter()
-        .skip(skip_records)
-        .take(end - skip_records)
-    {
-        match record {
-            Record::Node(node) => response.nodes.push(node),
-            Record::Edge(edge) => response.edges.push(edge),
-        }
-    }
-    Ok(response)
+    })
 }
 
-/// Public output contract: o200k_base, ordinary text (special-looking strings
-/// are encoded literally). All headers, timestamps and pagination count.
 pub fn count_response_tokens(text: &str) -> usize {
     tiktoken_rs::o200k_base_singleton()
         .encode_ordinary(text)
         .len()
+}
+
+pub fn budgeted_page(
+    header: &str,
+    total: usize,
+    cursor: usize,
+    budget: i64,
+    record: impl FnMut(usize) -> String,
+) -> astria_core::Result<(String, Option<usize>)> {
+    page_with_footer(header, total, cursor, budget, record, |n| {
+        format!("(continuation: cursor {n}, {} remaining)\n", total - n)
+    })
+}
+
+pub(crate) fn page_with_footer(
+    header: &str,
+    total: usize,
+    cursor: usize,
+    budget: i64,
+    mut record: impl FnMut(usize) -> String,
+    footer: impl Fn(usize) -> String,
+) -> astria_core::Result<(String, Option<usize>)> {
+    use astria_core::AstriaError::Graph;
+    if !(1..=100_000).contains(&budget) {
+        return Err(Graph(
+            "budget must be a positive o200k_base token count up to 100000".into(),
+        ));
+    }
+    if cursor > total {
+        return Err(Graph(format!("cursor {cursor} exceeds {total} records")));
+    }
+    let mut body = String::from(header);
+    let mut offsets = Vec::new();
+    let mut estimate = count_response_tokens(header);
+    for i in cursor..total {
+        let row = record(i);
+        offsets.push(body.len());
+        estimate += count_response_tokens(&row);
+        body.push_str(&row);
+        if estimate >= budget as usize {
+            break;
+        }
+    }
+    // Never slice a record. Include the footer and verify the actual BPE
+    // boundaries once per page, rather than re-encoding every prefix.
+    loop {
+        let end = cursor + offsets.len();
+        let next = (end < total).then_some(end);
+        if let Some(n) = next {
+            body.push_str(&footer(n));
+        }
+        if (end > cursor || end == total) && count_response_tokens(&body) <= budget as usize {
+            return Ok((body, next));
+        }
+        let Some(offset) = offsets.pop() else {
+            return Err(Graph("budget too small for the response metadata and next complete record; increase budget".into()));
+        };
+        body.truncate(offset);
+    }
 }
 
 pub(crate) fn render_page(
@@ -401,51 +420,8 @@ pub(crate) fn render_page(
     cursor: usize,
     budget: i64,
 ) -> astria_core::Result<(String, Option<usize>)> {
-    let limit = usize::try_from(budget)
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| {
-            astria_core::AstriaError::Graph(
-                "budget must be a positive o200k_base token count".into(),
-            )
-        })?;
-    if cursor > records.len() {
-        return Err(astria_core::AstriaError::Graph(format!(
-            "cursor {cursor} exceeds {} records",
-            records.len()
-        )));
-    }
-    let mut body = String::new();
-    let mut best = None;
-    for end in cursor..=records.len() {
-        let next = (end < records.len()).then_some(end);
-        let footer = next
-            .map(|n| format!("\n(continuation: re-run with cursor {n} for the next records)\n"))
-            .unwrap_or_default();
-        let text = format!("{header}{body}{footer}");
-        if count_response_tokens(&text) > limit {
-            break;
-        }
-        if end > cursor || end == records.len() {
-            best = Some((text, next));
-        }
-        if let Some(record) = records.get(end) {
-            body.push_str(record);
-        }
-    }
-    // A final page has no continuation footer. Even if the footer alone
-    // does not fit, the remaining complete response may still fit.
-    if best.is_none() {
-        let final_page = format!("{header}{}", records[cursor..].concat());
-        if count_response_tokens(&final_page) <= limit {
-            return Ok((final_page, None));
-        }
-    }
-    best.ok_or_else(|| {
-        astria_core::AstriaError::Graph(
-            "budget too small for the response metadata and next complete record; increase budget"
-                .into(),
-        )
+    budgeted_page(header, records.len(), cursor, budget, |i| {
+        records[i].clone()
     })
 }
 

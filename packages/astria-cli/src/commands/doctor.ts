@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { embeddingsSupported, getPlatformSuffix, graphBuildInfo, graphFreshness } from '../native';
+import { cliRelease, releaseForEntry } from '../install/release';
+import { nativeRelease, embeddingsSupported, getPlatformSuffix, graphBuildInfo, graphFreshness } from '../native';
 import { installRoot, parseScope, readInstallState } from '../install/state';
 import { PLATFORMS, PLATFORM_NAMES } from '../install/platforms';
 import { inspectAgentMcp } from '../install/settings-inject';
@@ -29,11 +30,16 @@ export function doctorCommand(opts: { graph: string; scope: string; json?: boole
   check('node', () => add('node', Number(process.versions.node.split('.')[0]) >= 22 ? 'ok' : 'error', `${process.version} at ${process.execPath}; requires Node 22+`));
   check('native', () => {
     const embed = embeddingsSupported();
-    add('native', 'ok', `Loaded ${getPlatformSuffix()}`);
+    const release = nativeRelease();
+    add('native', release === cliRelease ? 'ok' : 'warning', `${getPlatformSuffix()} ${release}, CLI ${cliRelease} at ${process.argv[1]}`);
     add('embeddings', embed ? 'ok' : 'warning', embed ? 'Local embeddings supported; doctor does not download the model' : 'This build has no local embedding runtime; omit --embed');
   });
   const executable = executableOnPath('astria');
-  add('executable', executable ? 'ok' : 'error', executable ? `PATH resolves to ${executable}; check the editor uses this same PATH and restart it after upgrades` : 'astria is absent from PATH; install globally or expose the local node_modules/.bin directory to the editor');
+  const pathRelease = releaseForEntry(executable);
+  const aligned = pathRelease === cliRelease;
+  add('executable', !executable ? 'error' : aligned ? 'ok' : 'warning', executable
+    ? `PATH resolves to ${executable} (${pathRelease ?? 'unknown release'}), running CLI ${cliRelease}.${aligned ? '' : ' Align the installation and restart MCP before refreshing.'}`
+    : 'astria is absent from PATH. Install globally or expose the local node_modules/.bin directory to the editor.');
   check('installation', () => {
     const scope = parseScope(opts.scope);
     const root = installRoot(opts.graph, scope);
@@ -45,7 +51,11 @@ export function doctorCommand(opts: { graph: string; scope: string; json?: boole
       if (cfg.mcp && (scope === 'project' || platform === 'codex')) check(`${platform} MCP`, () => {
         const result = inspectAgentMcp(root, cfg.mcp!);
         if (!result.present && !state.platforms.includes(platform)) return;
-        add(`${platform} MCP`, !result.present ? 'error' : result.managed ? 'ok' : 'warning', `${result.file}: ${result.present ? (result.managed ? 'registered' : 'customized; inspect command and arguments') : 'missing; rerun install'}`);
+        const detail = !result.present ? 'missing, rerun install' : result.legacy
+          ? 'legacy nodesify-graphify command, update the MCP configuration and restart the editor' : !result.managed
+          ? 'customized, inspect its command and release'
+          : `configured to use PATH (${pathRelease ?? 'unverified'}). Confirm running serverInfo.version after restarting the editor.`;
+        add(`${platform} MCP`, !result.present ? 'error' : result.managed && !result.legacy && aligned ? 'ok' : 'warning', `${result.file} · ${detail}`);
       });
     }
     for (const [file, expected] of Object.entries(state.files)) check('managed file', () => {
@@ -64,18 +74,19 @@ export function doctorCommand(opts: { graph: string; scope: string; json?: boole
   });
   check('git hooks', () => {
     const hooks = statusGitHooks(path.resolve(opts.graph));
-    add('git hooks', hooks.some(h => /unsafe|legacy|gone|Not a git/.test(h)) ? 'warning' : 'ok', hooks.join('; '));
+    add('git hooks', hooks.some(h => /unsafe|legacy|gone|version mismatch|Not a git/.test(h)) ? 'warning' : 'ok', hooks.join('; '));
   });
   check('graph', () => {
     if (!fs.existsSync(path.join(opts.graph, '.astria', 'db.sqlite'))) { add('graph', 'warning', 'No graph; run astria setup or astria run . --backend none'); return; }
     const info = graphBuildInfo(path.resolve(opts.graph));
     const freshness = graphFreshness(path.resolve(opts.graph));
     const problems: string[] = [];
+    if (info.astriaVersion && info.astriaVersion !== cliRelease) problems.push(`Published with ${info.astriaVersion}, running ${cliRelease}.`);
     if (freshness.versionWarning) problems.push(freshness.versionWarning);
     else if (freshness.status !== 'fresh') problems.push(freshness.sourceChangesKnown
       ? `source ${freshness.status} (${freshness.added} added, ${freshness.modified} modified, ${freshness.deleted} deleted), run astria update .`
       : `source status unknown. ${freshness.error ?? 'Check astria status.'}`);
-    add('graph', problems.length ? 'warning' : 'ok', problems.length ? problems.join('; ') : `Graph built by Astria ${info.astriaVersion ?? 'unknown'} and matches the working tree`);
+    add('graph', problems.length ? 'warning' : 'ok', problems.length ? problems.join('; ') : `Graph built by Astria ${info.astriaVersion ?? 'unknown'} (rules ${freshness.currentExtractionHashVersion}) and matches the working tree`);
     if (info.staleExternalIndexes.length) add('external indexes', 'warning', `Reimport: ${info.staleExternalIndexes.join(', ')}`);
   });
   check('agent hooks', () => {

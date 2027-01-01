@@ -18,6 +18,40 @@ pub fn record_call(db_path: &str, params: &Value, elapsed_ms: u128, result: &Val
     let content = &result["structuredContent"];
     let freshness = &content["freshness"];
     let mut fields = json!({"trigger": trigger, "failed": result["isError"] == true});
+    if let Some(tokens) = content["renderedTokens"].as_u64() {
+        fields["renderedTokens"] = json!(tokens);
+        fields["truncated"] = json!(
+            content["nextCursor"].is_number()
+                || result["content"][0]["text"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("map truncated:"))
+        );
+        fields["expanded"] = json!(
+            params["arguments"]["cursor"].as_u64().unwrap_or(0) > 0
+                || matches!(
+                    params["arguments"]["view"].as_str(),
+                    Some("signature" | "source")
+                )
+        );
+        for key in [
+            "rankingMilliseconds",
+            "renderMilliseconds",
+            "suppressedLines",
+        ] {
+            if let Some(n) = content[key].as_u64() {
+                fields[key] = json!(n);
+            }
+        }
+    }
+    if let Ok(bytes) = serde_json::to_vec(result) {
+        fields["responseBytes"] = json!(bytes.len());
+    }
+    // Optional client accounting is kept separate from rendered BPE counts.
+    for key in ["inputTokens", "cachedInputTokens"] {
+        if let Some(n) = params["_meta"][format!("io.nodesify.astria/{key}")].as_u64() {
+            fields[key] = json!(n);
+        }
+    }
     match freshness["status"].as_str() {
         Some("fresh") => fields["stale"] = json!(false),
         Some("stale" | "incomplete") => fields["stale"] = json!(true),

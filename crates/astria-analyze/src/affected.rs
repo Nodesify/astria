@@ -38,6 +38,9 @@ pub struct AffectedHit {
     pub via_file: String,
     /// Distinct use sites in the caller, in source order.
     pub via_lines: Vec<u32>,
+    pub file_type: String,
+    /// The actual referenced node, which may be a member or an intermediate hop.
+    pub links: Vec<(String, Option<u32>, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -84,7 +87,7 @@ fn unique(query: &str, mut choices: Vec<Seed>) -> astria_core::Result<Seed> {
         count => {
             let options = choices
                 .iter()
-                .take(20)
+                .take(4)
                 .map(|node| {
                     let file = &node.file;
                     let line = node.line.map(|n| format!(":{n}")).unwrap_or_default();
@@ -161,6 +164,10 @@ fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<Seed> {
     unique(query, files)
 }
 
+pub fn resolve_id(db: &Connection, name: &str) -> astria_core::Result<String> {
+    Ok(resolve_seed(db, name)?.id)
+}
+
 /// A shared stub cannot identify which of several same-named methods was called.
 fn unique_stub(db: &Connection, seed: &Seed) -> rusqlite::Result<Option<String>> {
     let Some((_, bare)) = seed.id.rsplit_once("::") else {
@@ -182,6 +189,18 @@ pub fn affected(
     depth: u32,
     relation_filter: Option<&str>,
 ) -> astria_core::Result<AffectedResult> {
+    trace(db, query, depth, relation_filter, false, false)
+}
+
+/// Use the same exact seed resolution and per-site evidence in both directions.
+pub fn trace(
+    db: &Connection,
+    query: &str,
+    depth: u32,
+    relation_filter: Option<&str>,
+    outgoing: bool,
+    high: bool,
+) -> astria_core::Result<AffectedResult> {
     if let Some(filter) = relation_filter {
         if !IMPACT_RELATIONS.contains(&filter) {
             return Err(AstriaError::Graph(format!(
@@ -194,7 +213,7 @@ pub fn affected(
     let mut visited = HashSet::from([seed.id.clone()]);
     let mut frontier = VecDeque::from([(seed.id.clone(), 0)]);
     let mut stub_alias = None;
-    if depth > 0 {
+    if depth > 0 && !outgoing {
         let mut members = db.prepare_cached(
             "SELECT target FROM edges WHERE source = ?1 AND relation IN ('contains','method')",
         )?;
@@ -215,19 +234,25 @@ pub fn affected(
         }
     }
 
-    let mut incoming = db.prepare_cached(
-        "SELECT e.source, n.label, e.relation, e.confidence,
-                COALESCE(NULLIF(e.source_file, ''), n.source_file), e.source_line
-         FROM edges e JOIN nodes n ON n.id=e.source
-         WHERE e.target = ?1 AND (?2 IS NULL OR e.relation = ?2) ORDER BY e.id",
-    )?;
+    let (from, to) = if outgoing {
+        ("source", "target")
+    } else {
+        ("target", "source")
+    };
+    let mut incoming = db.prepare_cached(&format!(
+        "SELECT n.id, n.label, e.relation, e.confidence,
+                COALESCE(NULLIF(e.source_file, ''), src.source_file), e.source_line, n.file_type
+         FROM edges e JOIN nodes n ON n.id=e.{to} JOIN nodes src ON src.id=e.source
+         WHERE e.{from} = ?1 AND (?2 IS NULL OR e.relation = ?2)
+           AND (?3 = 0 OR e.confidence IN ('EXTRACTED', 'DECLARED')) ORDER BY e.id"
+    ))?;
     let mut hits = Vec::<AffectedHit>::new();
     let mut positions = HashMap::<String, usize>::new();
     while let Some((current, d)) = frontier.pop_front() {
         if d >= depth {
             continue;
         }
-        let mut rows = incoming.query(rusqlite::params![current, relation_filter])?;
+        let mut rows = incoming.query(rusqlite::params![current, relation_filter, high])?;
         while let Some(row) = rows.next()? {
             let relation: String = row.get(2)?;
             if !IMPACT_RELATIONS.contains(&relation.as_str()) {
@@ -238,6 +263,9 @@ pub fn affected(
             let line: Option<u32> = row.get(5)?;
             let mut provenance: String = row.get(3)?;
             if stub_alias.as_ref() == Some(&current) {
+                if high {
+                    continue;
+                }
                 provenance = "INFERRED".into();
             }
             // A caller enters the BFS once. Keep repeated references to the
@@ -247,10 +275,12 @@ pub fn affected(
                 if hit.depth == d + 1 && hit.via_file == via_file {
                     if relation == hit.relation {
                         hit.via_lines.extend(line);
+                        hit.links.push((current.clone(), line, provenance.clone()));
                         if provenance == "INFERRED" {
                             hit.provenance = provenance;
                         }
                     } else if relation == "calls" {
+                        hit.links = vec![(current.clone(), line, provenance.clone())];
                         hit.relation = relation;
                         hit.provenance = provenance;
                         hit.via_lines = line.into_iter().collect();
@@ -267,6 +297,8 @@ pub fn affected(
             positions.insert(id.clone(), hits.len());
             hits.push(AffectedHit {
                 id,
+                file_type: row.get(6)?,
+                links: vec![(current.clone(), line, provenance.clone())],
                 label: row.get(1)?,
                 depth: d + 1,
                 relation,
@@ -279,6 +311,8 @@ pub fn affected(
     for hit in &mut hits {
         hit.via_lines.sort_unstable();
         hit.via_lines.dedup();
+        hit.links.sort_unstable();
+        hit.links.dedup();
     }
     hits.sort_by(|a, b| (a.depth, &a.label, &a.id).cmp(&(b.depth, &b.label, &b.id)));
     Ok(AffectedResult {

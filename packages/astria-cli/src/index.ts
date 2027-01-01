@@ -135,19 +135,23 @@ program
   .option('--graph <path>', 'Path to project root', '.')
   .option('--json', 'Emit machine-readable JSON')
   .option('--relation <type>', 'Filter connections before ranking')
+  .option('--budget <n>', 'Maximum tokens for the rendered page', String(DEFAULT_QUERY_BUDGET))
+  .option('--cursor <n>', 'Continue at the record offset from the previous page', '0')
   .action(explainCommand);
 
 program
   .command('query')
-  .description('Find implementations and source locations')
+  .description('Find code, callers, dependencies, paths and change evidence')
   .argument('<question>', 'Search terms')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--dfs', 'Use depth-first search instead of breadth-first')
-  .option('--depth <n>', 'Traversal depth (default 2, or [query] depth in .astria.toml)')
+  .option('--depth <n>', 'Override depth (calls 1, definitions 0, otherwise 2, or [query] depth in .astria.toml)')
   .option('--budget <n>', `Token budget for output (default ${DEFAULT_QUERY_BUDGET}, or [query] budget in .astria.toml)`)
   .option('--directed', 'Follow edges only in their stored direction (caller -> callee)')
   .option('--detail <level>', 'Fidelity tier: "high" keeps only EXTRACTED/DECLARED facts')
   .option('--cursor <n>', 'Continuation token from a previous truncated query', '0')
+  .option('--view <level>', 'Evidence level: compact, signature or source', 'compact')
+  .option('--seen <ref>', 'Skip source lines from a previous snippet reference (repeatable)', (value: string, previous: string[]) => [...previous, value], [] as string[])
   .option('--no-embed', 'Skip auto-merged embedding seeds even when the graph has vectors')
   .option('--seed <symbol>', 'Explicit seed node (repeatable): id, label, or source path. The traversal starts from these instead of keyword ranking; unresolved seeds are reported', (value: string, previous: string[]) => [...previous, value], [] as string[])
   .option('--json', 'Emit machine-readable JSON')
@@ -162,6 +166,8 @@ program
   .option('--directed', 'Follow edges only in their stored direction (caller -> callee)')
   .option('--detail <level>', 'Fidelity tier: "high" keeps only EXTRACTED/DECLARED facts')
   .option('--json', 'Emit machine-readable JSON')
+  .option('--budget <n>', 'Maximum tokens for the rendered page', String(DEFAULT_QUERY_BUDGET))
+  .option('--cursor <n>', 'Continue at the record offset from the previous page', '0')
   .action(pathCommand);
 
 program
@@ -181,6 +187,8 @@ program
   .option('--depth <n>', 'Maximum hops to traverse', '2')
   .option('--relation <type>', 'Only follow one relation (e.g. calls, imports, uses)')
   .option('--json', 'Emit machine-readable JSON')
+  .option('--budget <n>', 'Maximum tokens for the rendered page', String(DEFAULT_QUERY_BUDGET))
+  .option('--cursor <n>', 'Continue at the record offset from the previous page', '0')
   .action(affectedCommand);
 
 program
@@ -214,6 +222,8 @@ program
   .option('--head <ref>', 'Review this Git revision instead of the working tree')
   .option('--json', 'Emit machine-readable JSON')
   .option('--strict', 'Fail on partial coverage as well as unavailable reviews')
+  .option('--budget <n>', 'Maximum tokens for the rendered page', String(DEFAULT_QUERY_BUDGET))
+  .option('--cursor <n>', 'Continue at the record offset from the previous page', '0')
   .action(riskCommand);
 
 const exportsCmd = program

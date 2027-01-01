@@ -21,7 +21,8 @@ The export reads the latest documented release snapshot, not the unreleased Next
 
 ```mermaid
 flowchart LR
-  O["repo_map"] --> A["query_graph"]
+  O["Unfamiliar project · repo_map"] --> A["query_graph"]
+  Q["Specific question"] --> A
   A --> N["explain · neighbors · path"]
   N --> I["affected"]
   I --> V["Verify cited source"]
@@ -31,14 +32,16 @@ flowchart LR
 
 | Step | MCP | CLI | Required interpretation |
 | --- | --- | --- | --- |
-| Orient | `repo_map` | `astria map` | Locate relevant files and symbols; inspect graph freshness |
+| Orient when needed | `repo_map` | `astria map` | Locate relevant files and symbols; inspect graph freshness |
 | Ask | `query_graph` | `astria query "question"` | Read the returned evidence and source locations |
 | Narrow | `explain`, `get_neighbors`, `shortest_path` | `astria explain`, `astria explain`, `astria path` | Distinguish direct relationships from multi-hop reachability |
 | Assess impact | `affected` | `astria affected` | Run before changing a shared symbol; reachability identifies possible consumers, not proof of breakage |
 | Refresh | Use the CLI outside the read tools | `astria update .` | Reconcile source/configuration changes and extraction-rule upgrades |
 | Verify | Query again and inspect cited source | Same CLI read commands | Ensure the graph and actual implementation agree |
 
-If the graph is absent or empty, first run `astria run .`. Read operations do not silently build it. Source reads and exact text searches remain appropriate for checking implementation details or stale/incomplete graph evidence.
+For a known symbol ask `Who calls X?` directly. Start with compact results. Request `view: "source"` only when the answer needs the surrounding code. Send earlier `snippetRefs` in `seen` when following a path across several requests. Request `structured: true` for exact node IDs, candidate lists or all hits on a page. A zero count applies only to the requested scope.
+
+For graph navigation, if the graph is absent or empty, first run `astria run .`. Read operations do not silently build it. Source reads and exact text searches remain appropriate for checking implementation details or stale/incomplete graph evidence.
 
 ## Worked example: an ambiguous symbol
 

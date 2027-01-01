@@ -27,7 +27,7 @@ for (const repo of repos) {
       const envArm = { ...env, ASTRIA_EMBED: arm === 'embed' ? 'on' : 'off' };
       const q = spawnSync(process.execPath, [cli, 'query', needle.description, '--budget', '4000', '--depth', '2'],
         { cwd: repoDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: envArm });
-      const labels = [...q.stdout.matchAll(/^NODE (.+?) \[id=/gm)].map(m => m[1]);
+      const labels = [...q.stdout.matchAll(/^NODE (.+?) \[(?:src|id)=/gm)].map(m => m[1]);
       const funcRank = labels.findIndex(l => norm(l) === needle.name || l === needle.name) + 1;
       rows.push({ repo, name: needle.name, arm, funcRank: funcRank || null });
     }

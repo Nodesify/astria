@@ -24,6 +24,13 @@ export function usageCommand(opts: { graph: string; since: string; json?: boolea
   const rate = summary.staleRate === null ? 'unknown' : `${(summary.staleRate * 100).toFixed(1)}%`;
   console.log(`Stale-source answers: ${summary.stale}/${summary.freshnessKnown} known (${rate}), ${summary.total - summary.freshnessKnown} unknown or unchecked`);
   console.log(`Average call duration: ${Math.round(summary.averageMs)} ms`);
+  const c = summary.context;
+  if (c.measured) {
+    console.log(`Rendered ${c.renderedTokens} tokens across ${c.measured} measured replies. MCP results used ${c.responseBytes} bytes.`);
+    console.log(`Truncated ${c.truncated} replies, expanded ${c.expanded}, suppressed ${c.suppressedLines} repeated lines.`);
+    if (c.medianRankingMs != null) console.log(`Median ranking ${c.medianRankingMs} ms, rendering ${c.medianRenderMs} ms.`);
+  }
+  if (c.inputTokens != null) console.log(`Client reported ${c.inputTokens} input tokens, ${c.cachedInputTokens ?? 'unknown'} cached.`);
   for (const row of summary.queryTimings) {
     console.log(`  query_graph ${row.phase} (n=${row.count}): median ${row.medianMs} ms, median source check ${row.medianCheckMs} ms`);
   }

@@ -199,7 +199,7 @@ assert(
   `query --budget must have no commander default (project config fills it), got ${budgetDefault('query')}`,
 );
 assert(
-  DEFAULT_QUERY_BUDGET === 2000,
+  DEFAULT_QUERY_BUDGET === 700,
   `DEFAULT_QUERY_BUDGET should stay in sync with the MCP default, got ${DEFAULT_QUERY_BUDGET}`,
 );
 

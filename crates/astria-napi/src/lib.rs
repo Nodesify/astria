@@ -793,6 +793,8 @@ pub struct CommunitiesJs {
 
 #[napi(object)]
 pub struct RepoMapJs {
+    pub freshness: query_contract::GraphFreshnessJs,
+    pub rendered_tokens: i64,
     pub text: String,
     pub files_shown: i64,
 }
@@ -863,6 +865,9 @@ pub struct AffectedHitJs {
 
 #[napi(object)]
 pub struct AffectedResultJs {
+    pub text: String,
+    pub rendered_tokens: i64,
+    pub next_cursor: Option<i64>,
     pub seed: String,
     pub seed_label: String,
     pub seed_file: String,
@@ -1506,55 +1511,52 @@ pub fn query_graph(
     root: String,
     question: String,
     mode: String,
-    depth: i64,
+    depth: Option<i64>,
     budget: i64,
     directed: Option<bool>,
     detail: Option<String>,
     cursor: Option<i64>,
     seeds: Option<Vec<String>>,
+    view: Option<String>,
+    seen: Option<Vec<String>>,
 ) -> napi::Result<QueryResultJs> {
-    let root_pb = PathBuf::from(&root);
-    let root_pb = root_pb
-        .canonicalize()
-        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
-    // Load before touching path helpers: a missing graph must error without
-    // creating an empty `.astria/` directory as a side effect.
+    use astria_mcp::context;
+    let root_pb = PathBuf::from(&root).canonicalize()?;
+    if detail
+        .as_deref()
+        .is_some_and(|v| !matches!(v, "all" | "high"))
+        || cursor.is_some_and(|n| n < 0)
+        || depth.is_some_and(|n| !(0..=32).contains(&n))
+    {
+        return Err(napi::Error::from_reason(
+            "Expected detail all or high, depth 0..32 and a nonnegative cursor",
+        ));
+    }
+    let fail = |e: astria_core::AstriaError| napi::Error::from_reason(e.to_string());
+    query::validate_query(&question, &mode, depth.unwrap_or(2) as usize, budget).map_err(fail)?;
+    let request = context::Request {
+        question: &question,
+        mode: &mode,
+        depth: depth.map(|d| d as usize),
+        budget,
+        cursor: cursor.unwrap_or(0) as usize,
+        directed: directed.unwrap_or(false),
+        high: min_strength_for(&detail) >= 0.9,
+        seeds: seeds.as_deref().unwrap_or_default(),
+        view: query::View::parse(view.as_deref()).map_err(fail)?,
+        seen: seen.as_deref().unwrap_or_default(),
+    };
+    if let Some(answer) = context::changes(&root_pb, &request).map_err(fail)? {
+        return Ok(answer.into());
+    }
     let (db, astria_dir) = pipeline::load_graph_db_flexible(&root_pb)
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let db_path_str = astria_dir
         .as_ref()
         .map(|d| astria_paths::normalize(&d.join("db.sqlite")))
-        .unwrap_or_else(|| root.clone());
+        .unwrap_or(root);
     let started = std::time::Instant::now();
-
-    // `--detail high` also prefers file-level nodes when rendering answers.
-    let prefer_files = min_strength_for(&detail) >= 0.9;
-    if depth < 0 || cursor.is_some_and(|value| value < 0) {
-        return Err(napi::Error::from_reason(
-            "depth and cursor must be nonnegative",
-        ));
-    }
-    if detail
-        .as_deref()
-        .is_some_and(|value| !matches!(value, "all" | "high"))
-    {
-        return Err(napi::Error::from_reason("detail must be all or high"));
-    }
-    let seeds = seeds.unwrap_or_default();
-    let response = query::query_graph_with_metadata(
-        &db,
-        &db_path_str,
-        &question,
-        &mode,
-        depth as usize,
-        budget,
-        directed.unwrap_or(false),
-        min_strength_for(&detail),
-        cursor.unwrap_or(0).max(0) as usize,
-        prefer_files,
-        &seeds,
-    )
-    .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let response = context::query(&db, &db_path_str, &request).map_err(fail)?;
     pipeline::record_query_feedback(
         astria_dir.as_deref(),
         "query",
@@ -1563,6 +1565,32 @@ pub fn query_graph(
         started.elapsed().as_millis(),
     );
     Ok(response.into())
+}
+
+#[napi]
+pub fn native_release() -> String {
+    astria_mcp::SERVER_VERSION.to_string()
+}
+
+#[napi(object)]
+pub struct TextPageJs {
+    pub text: String,
+    pub next_cursor: Option<i64>,
+    pub rendered_tokens: i64,
+}
+
+#[napi]
+pub fn context_page(body: String, budget: i64, cursor: u32) -> napi::Result<TextPageJs> {
+    let rows: Vec<_> = body.split_inclusive('\n').collect();
+    let (text, next) = query::budgeted_page("", rows.len(), cursor as usize, budget, |i| {
+        rows[i].to_string()
+    })
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(TextPageJs {
+        rendered_tokens: query::count_response_tokens(&text) as i64,
+        text,
+        next_cursor: next.map(|n| n as i64),
+    })
 }
 
 #[napi]
@@ -1576,9 +1604,24 @@ pub fn repo_map(root: String, budget: i64, detail: Option<String>) -> napi::Resu
     let db =
         pipeline::load_graph_db(&root_pb).map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let db_path_str = astria_paths::normalize(&root_pb.join(".astria").join("db.sqlite"));
-    let (text, files_shown) = query::repo_map(&db, &db_path_str, budget, min_strength_for(&detail))
+    let snapshot = db
+        .unchecked_transaction()
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let freshness = astria_detect::freshness::inspect(&db, &root_pb, false);
+    let (text, files_shown) = query::repo_map_with_header(
+        &db,
+        &db_path_str,
+        budget,
+        min_strength_for(&detail),
+        &astria_mcp::source_header(&freshness),
+    )
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    snapshot
+        .commit()
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     Ok(RepoMapJs {
+        freshness: freshness.into(),
+        rendered_tokens: query::count_response_tokens(&text) as i64,
         text,
         files_shown: files_shown as i64,
     })
@@ -1689,6 +1732,8 @@ pub fn affected_node(
     node: String,
     depth: Option<u32>,
     relation: Option<String>,
+    budget: Option<i64>,
+    cursor: Option<u32>,
 ) -> napi::Result<AffectedResultJs> {
     let root_pb = PathBuf::from(&root).canonicalize()?;
     let root_str = astria_paths::normalize(&root_pb);
@@ -1698,18 +1743,36 @@ pub fn affected_node(
     let transaction = db
         .unchecked_transaction()
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
-    let result =
-        astria_analyze::affected::affected(&db, &node, depth.unwrap_or(2), relation.as_deref())
-            .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let freshness = astria_detect::freshness::inspect(&db, &root_pb, true);
+    let scope = astria_mcp::impact::Scope {
+        depth: depth.unwrap_or(2),
+        relation: relation.as_deref(),
+        outgoing: false,
+        high: false,
+    };
+    let header = astria_mcp::source_header(&freshness);
+    let page = astria_mcp::impact::page(
+        &db,
+        Some(&root_str),
+        &node,
+        scope,
+        budget.unwrap_or(astria_mcp::DEFAULT_QUERY_BUDGET as i64),
+        cursor.unwrap_or(0) as usize,
+        &header,
+    )
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let result = page.result;
     transaction
         .commit()
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     Ok(AffectedResultJs {
+        text: page.text,
+        rendered_tokens: page.rendered_tokens as i64,
+        next_cursor: page.next_cursor.map(|n| n as i64),
         freshness: freshness.into(),
         seed: result.seed,
         seed_label: result.seed_label,
-        seed_file: astria_paths::relative_display(&result.seed_file, &root_str),
+        seed_file: result.seed_file,
         seed_line: result.seed_line.map(i64::from),
         seed_defined: result.seed_defined,
         total: result.total as i32,
@@ -1722,7 +1785,7 @@ pub fn affected_node(
                 depth: h.depth as i32,
                 relation: h.relation,
                 provenance: h.provenance,
-                via_file: astria_paths::relative_display(&h.via_file, &root_str),
+                via_file: h.via_file,
                 via_lines: h.via_lines,
             })
             .collect(),

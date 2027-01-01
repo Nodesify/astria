@@ -138,6 +138,11 @@ export interface CommunitiesJs {
 }
 
 export interface QueryResultJs {
+  route: string;
+  snippetRefs: string[];
+  suppressedLines: number;
+  rankingMilliseconds: number;
+  renderMilliseconds: number;
   text: string;
   nodeCount: number;
   edgeCount: number;
@@ -160,7 +165,8 @@ export interface QueryResultJs {
 }
 
 export interface QueryNodeJs {
-  retrievalReason: string
+  retrievalReason: string;
+  matchLine?: number | null;
   id: string; label: string; fileType: string; sourceFile: string;
   sourceLine: number | null; community: number | null;
   signature: string | null; summary: string | null;
@@ -189,6 +195,8 @@ export interface QueryDefaultsJs {
 export function queryDefaults(root: string): QueryDefaultsJs;
 
 export interface RepoMapJs {
+  freshness: GraphFreshnessJs;
+  renderedTokens: number;
   text: string;
   filesShown: number;
 }
@@ -233,6 +241,9 @@ export interface AffectedHitJs {
 }
 
 export interface AffectedResultJs {
+  text: string;
+  renderedTokens: number;
+  nextCursor: number | null;
   seed: string;
   seedLabel: string;
   seedFile: string;
@@ -430,16 +441,20 @@ export function callflowMermaid(
   depth: number,
   direction: string,
 ): string;
+export function nativeRelease(): string;
+export function contextPage(body: string, budget: number, cursor: number): {text: string; nextCursor: number | null; renderedTokens: number};
 export function queryGraph(
   root: string,
   question: string,
   mode: string,
-  depth: number,
+  depth: number | null,
   budget: number,
   directed?: boolean | null,
   detail?: string | null,
   cursor?: number | null,
   seeds?: string[] | null,
+  view?: string | null,
+  seen?: string[] | null,
 ): QueryResultJs;
 export function repoMap(root: string, budget: number, detail?: string | null): RepoMapJs;
 export function findPath(
@@ -455,6 +470,8 @@ export function affectedNode(
   node: string,
   depth?: number | null,
   relation?: string | null,
+  budget?: number,
+  cursor?: number,
 ): AffectedResultJs;
 export function exportTree(root: string, out: string, maxChildren?: number | null): number;
 export function exportWiki(root: string, outDir: string, maxKeyNodes?: number | null): number;
