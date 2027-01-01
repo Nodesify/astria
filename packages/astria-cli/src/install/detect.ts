@@ -93,6 +93,3 @@ export function detectPlatforms(env: DetectEnvironment = {}): string[] {
     return false;
   });
 }
-
-/** The platform used when detection finds nothing: the most common host. */
-export const FALLBACK_PLATFORM = 'claude';

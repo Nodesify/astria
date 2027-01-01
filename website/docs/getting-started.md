@@ -98,12 +98,24 @@ astria update .
 
 For continuous updates use `astria watch .`. Updates reuse the saved [indexing settings](./reference/cli#building-the-graph), including any paid enrichment you enabled. If the stored graph looks wrong, run `astria doctor --integrity` for a read-only check.
 
+## Open Explorer
+
+Run `astria` in a terminal, or use `astria explore ./project`. Choose **Build a local index** for a new project. **Review Git changes** also works before indexing.
+
+1. Choose **Find a symbol** and type part of its name or file path. Select the definition using the file and line hint.
+2. Open **Edit context** for the definition, callers, related tests and source. Use **Analyze impact** or **Related tests** to focus on one group.
+3. For an open-ended question, choose **Ask a code question**. Start with the compact page and expand signatures or verified source as needed.
+4. **Copy AI context** copies the page shown, including its evidence. **Copy CLI command** gives you a repeatable shell command. If the clipboard is unavailable, select the printed text.
+
+The session budget starts at your project setting or 700 tokens per page. Explorer remembers the last 128 source references in memory. Choose **Show previously read source** to see skipped lines again. **Context usage** summarizes recent local calls.
+
 ## Connect a coding agent
 
-Use this workflow when you want Astria to configure detected agents and install Git refresh hooks in your repository. To skip the hooks, use `astria setup --no-git-hooks`.
+Choose project or user scope, select assistants and opt into the hooks you want. Review the files, versions, indexing policy and possible conflicts before applying. Local embeddings may need a model download.
 
 ```bash
-astria setup
+astria setup --interactive
+astria doctor
 ```
 
-Setup builds or refreshes the graph when needed. For manual MCP configuration or integration-only installation, see [Agent integration](./guides/mcp-and-agents). The [MCP tools reference](./reference/mcp-tools) lists the queries an agent can run.
+Setup prints a 500-token edit context for an indexed symbol when available. Interactive setup offers to open Explorer after indexing. To preview a scripted installation, run `astria setup --platform codex --dry-run --json`. For Codex and Claude Code plugins, see [Agent integration](./guides/mcp-and-agents).

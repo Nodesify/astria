@@ -1,14 +1,15 @@
 use serde_json::{json, Value};
 
 pub(super) fn output_schema() -> Value {
-    json!({"type": "object", "required": ["text", "nodeCount", "edgeCount", "nodes", "edges", "nextCursor", "graphGeneration", "freshness"],
+    let mut schema = json!({"type": "object", "required": ["route","nodeCount","edgeCount","nextCursor","graphGeneration","freshness","renderedTokens"],
     "properties": {
-        "text": {"type": "string"}, "nodeCount": {"type": "integer"}, "edgeCount": {"type": "integer"},
+         "nodeCount": {"type": "integer"}, "edgeCount": {"type": "integer"},
         "nextCursor": {"type": ["integer", "null"]}, "graphGeneration": {"type": ["string", "null"]},
         "graphBuiltAt": {"type": ["string", "null"]},
         "nodes": {"type": "array", "items": {"type": "object", "required": ["id", "label", "fileType", "sourceFile", "sourceLine"], "properties": {
             "id": {"type": "string"}, "label": {"type": "string"}, "fileType": {"type": "string"},
             "sourceFile": {"type": "string"}, "sourceLine": {"type": ["integer", "null"]},
+            "matchLine": {"type": ["integer", "null"]}, "retrievalReason": {"type": "string"},
             "community": {"type": ["integer", "null"]}, "signature": {"type": ["string", "null"]}, "summary": {"type": ["string", "null"]}
         }}},
         "edges": {"type": "array", "items": {"type": "object", "required": ["source", "target", "relation", "confidence", "sourceFile", "sourceLine"], "properties": {
@@ -39,5 +40,14 @@ pub(super) fn output_schema() -> Value {
             }}}
         }}},
         "unresolvedSeeds": {"type": "array", "items": {"type": "string"}}
-    }})
+    }});
+    let props = &mut schema["properties"];
+    props["unresolvedCount"] = json!({"type":"integer"});
+    props["ambiguousCount"] = json!({"type":"integer"});
+    props["route"] = json!({"type":"string"});
+    props["snippetRefs"] = json!({"type":"array","items":{"type":"string"}});
+    props["suppressedLines"] = json!({"type":"integer"});
+    props["rankingMilliseconds"] = json!({"type":"integer"});
+    props["renderMilliseconds"] = json!({"type":"integer"});
+    schema
 }

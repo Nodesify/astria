@@ -78,13 +78,12 @@ const qa = readFileSync(path.join(repo0, 'bench-work', 'locomo-qa.jsonl'), 'utf8
   .filter(item => item.category !== 5) // adversarial: no key facts to cover
   .slice(0, opts.n);
 
-/// Ranked source files out of a tool's NODE output (astria and Graphify
-/// share the `NODE ... src=<path> loc=...` line shape).
+/// Parse compact Astria origins and Graphify location fields.
 function files(text, cwd) {
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.startsWith('NODE ')) continue;
-    const m = line.match(/\bsrc=(.*?) (?:loc|community)=/);
+    const m = line.match(/\bsrc=(.*?)(?:\]\s*$| (?:loc|community)=)/);
     if (!m) continue;
     let f = m[1].replace(/:\d+(?::\d+)?$/, '').replaceAll('\\', '/');
     if (path.isAbsolute(f)) f = path.relative(cwd, f).replaceAll('\\', '/');

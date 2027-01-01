@@ -23,6 +23,7 @@ rusqlite = { workspace = true }
 petgraph = { workspace = true }
 jieba-rs = { workspace = true }
 strsim = { workspace = true }
+sha2 = { workspace = true }
 tiktoken-rs = "0.12"
 
 [dev-dependencies]

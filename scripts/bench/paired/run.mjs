@@ -36,7 +36,7 @@ const results={schema_version:4,date:new Date().toISOString(),provenance:{astria
 const definitionMatch=(n,d,cwd,tool)=>{let f=(n.source_file||'').replaceAll('\\','/');if(path.isAbsolute(f))f=path.relative(cwd,f).replaceAll('\\','/'); const line=n.source_line??Number(String(n.source_location||'').match(/\d+/)?.[0]);return f===d.path && line===d.line;};
 const save=()=>writeFileSync(path.join(root,'results.json'),JSON.stringify(results,null,2));
 const clip=(text,budget)=>{if(tok.count(text)<=budget)return text;let output='';for(const line of text.match(/[^\n]*\n|[^\n]+$/g)||[]){if(tok.count(output+line)>budget)break;output+=line;}return output;};
-const files=(text,cwd)=>{const all=[];for(const line of text.split('\n')){if(!line.startsWith('NODE '))continue;const m=line.match(/\bsrc=(.*?) (?:loc|community)=/);if(!m)continue;let f=m[1].replace(/:\d+(?::\d+)?$/,'').replaceAll('\\','/');if(path.isAbsolute(f))f=path.relative(cwd,f).replaceAll('\\','/');f=f.replace(/^\.\//,'');if(f&&!all.includes(f))all.push(f);}return all;};
+const files=(text,cwd)=>{const all=[];for(const line of text.split('\n')){if(!line.startsWith('NODE '))continue;const m=line.match(/\bsrc=(.*?)(?:\]\s*$| (?:loc|community)=)/);if(!m)continue;let f=m[1].replace(/:\d+(?::\d+)?$/,'').replaceAll('\\','/');if(path.isAbsolute(f))f=path.relative(cwd,f).replaceAll('\\','/');f=f.replace(/^\.\//,'');if(f&&!all.includes(f))all.push(f);}return all;};
 writeFileSync(path.join(runtime,'build.cjs'),`const b=require(${JSON.stringify(path.join(runtime,'astria.node'))});console.log(JSON.stringify(b.runPipeline(process.argv[2],false,false,false,false)));`);
 for(const spec of config.corpora){
   if(!/^[0-9a-f]{40}$/.test(spec.commit))throw Error('Corpus requires full commit pin');
@@ -66,7 +66,7 @@ for(const spec of config.corpora){
     const r=tool==='astria'?exec(process.execPath,[cli,'query',item.question,'--budget',String(budget),'--depth','2'],cwd):exec(python,['-m','graphify','query',item.question,'--budget',String(budget),'--graph',path.join(cwd,'graphify-out/graph.json')],cwd);
     const output=clip(r.stdout,budget), ranked=r.status===0?files(output,cwd):[];
     const expected=[...new Set(item.expected_files)];const rank=ranked.findIndex(f=>expected.includes(f))+1;
-    const returned=output.split('\n').filter(l=>l.startsWith('NODE ')).map(l=>{const m=l.match(/src=(.*?) (?:loc|community)=/); const source=m?.[1]||'';return {source_file:source.replace(/:\d+(?::\d+)?$/,''),source_line:Number(l.match(/ loc=L(\d+)/)?.[1]||source.match(/:(\d+)(?::\d+)?$/)?.[1])};});
+    const returned=output.split('\n').filter(l=>l.startsWith('NODE ')).map(l=>{const m=l.match(/src=(.*?)(?:\]\s*$| (?:loc|community)=)/); const source=m?.[1]||'';return {source_file:source.replace(/:\d+(?::\d+)?$/,''),source_line:Number(l.match(/ loc=L(\d+)/)?.[1]||source.match(/:(\d+)(?::\d+)?$/)?.[1])};});
     const definitions=(item.definitions||[]).map(d=>({...d,rank:r.status===0?(returned.findIndex(n=>definitionMatch(n,d,cwd,tool))+1)||null:null}));
     const row={definitions,tool,budget,id:item.id,question:item.question,expected,seconds:r.seconds,status:r.status,error:r.error,stderr:r.stderr,raw_tokens:tok.count(r.stdout),tokens:tok.count(output),clipped:output!==r.stdout,rank:rank||null,files:ranked,recall:Object.fromEntries([1,3,5,10].map(k=>[k,expected.filter(f=>ranked.slice(0,k).includes(f)).length/expected.length])),stdout:r.stdout};
     corpus.queries.push(row);save();console.log(`${spec.name} ${budget} ${tool} ${item.id} rank=${rank||'miss'} ${r.seconds.toFixed(2)}s`);

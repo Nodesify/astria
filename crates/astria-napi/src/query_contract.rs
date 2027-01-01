@@ -58,7 +58,7 @@ impl From<astria_detect::freshness::GraphFreshness> for GraphFreshnessJs {
 #[napi]
 pub fn graph_freshness(root: String) -> napi::Result<GraphFreshnessJs> {
     let root = std::path::PathBuf::from(root).canonicalize()?;
-    let db = crate::pipeline::load_graph_db(&root)
+    let db = crate::pipeline::inspect_graph_db(&root)
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let transaction = db
         .unchecked_transaction()
@@ -73,6 +73,7 @@ pub fn graph_freshness(root: String) -> napi::Result<GraphFreshnessJs> {
 #[napi(object)]
 pub struct QueryNodeJs {
     pub retrieval_reason: String,
+    pub match_line: Option<i64>,
     pub id: String,
     pub label: String,
     pub file_type: String,
@@ -117,6 +118,11 @@ pub struct QueryResultJs {
     pub graph_generation: Option<String>,
     pub freshness: Option<GraphFreshnessJs>,
     pub rendered_tokens: i64,
+    pub route: String,
+    pub snippet_refs: Vec<String>,
+    pub suppressed_lines: i64,
+    pub ranking_milliseconds: i64,
+    pub render_milliseconds: i64,
     pub elapsed_milliseconds: i64,
     pub snapshot_estimated_bytes: i64,
     /// Explicitly supplied seeds that resolved to no node. Empty unless
@@ -136,6 +142,7 @@ impl From<astria_query::QueryResponse> for QueryResultJs {
                 .into_iter()
                 .map(|n| QueryNodeJs {
                     retrieval_reason: n.retrieval_reason,
+                    match_line: n.match_line,
                     id: n.id,
                     label: n.label,
                     file_type: n.file_type,
@@ -163,6 +170,11 @@ impl From<astria_query::QueryResponse> for QueryResultJs {
             graph_generation: r.graph_generation,
             freshness: r.freshness.map(Into::into),
             rendered_tokens: r.rendered_tokens as i64,
+            route: r.route,
+            snippet_refs: r.snippet_refs,
+            suppressed_lines: r.suppressed_lines as i64,
+            ranking_milliseconds: r.ranking_milliseconds as i64,
+            render_milliseconds: r.render_milliseconds as i64,
             elapsed_milliseconds: r.elapsed_milliseconds as i64,
             snapshot_estimated_bytes: r.snapshot_estimated_bytes as i64,
             unresolved_seeds: r.unresolved_seeds,

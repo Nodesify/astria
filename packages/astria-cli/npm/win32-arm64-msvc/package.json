@@ -1,6 +1,6 @@
 {
   "name": "@nodesify/astria-win32-arm64-msvc",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "cpu": [
     "arm64"
   ],

@@ -123,7 +123,7 @@ function loadGolden(file) {
 
 /// Parse the query engine's text output into a ranked, deduped list of source
 /// files and node names. NODE lines look like
-/// `NODE <label> [id=<id> src=<path[:line]> community=<n>]`,
+/// `NODE <label> [src=<path[:line]>]`,
 /// EDGE lines carry `@<path:line>` when the edge has a source location.
 function parseAnswer(text) {
   const files = [];
@@ -138,8 +138,8 @@ function parseAnswer(text) {
     const clean = n.trim().toLowerCase();
     if (clean && !seenName.has(clean)) { seenName.add(clean); names.push(clean); }
   };
-  for (const m of text.matchAll(/^NODE (.+?) \[id=(.*?) src=(.*?) (?:loc|community)=/gm)) {
-    pushName(m[1]); pushName(m[2]); pushFile(m[3]);
+  for (const m of text.matchAll(/^NODE (.+?) \[src=(.+)\]$/gm)) {
+    pushName(m[1]); pushFile(m[2]);
   }
   for (const m of text.matchAll(/^EDGE .*? @(\S+?):\d+$/gm)) pushFile(m[1]);
   return { files, names };
@@ -215,7 +215,7 @@ async function main() {
     } else {
       for (const line of text.split('\n')) {
         if (!line.startsWith('NODE ')) continue;
-        const m = line.match(/src=(.*?) (?:loc|community)=/);
+        const m = line.match(/\[src=(.+)\]$/);
         if (!m) continue;
         const location = Number(m[1].match(/:(\d+)$/)?.[1]);
         const file = m[1].replace(/:\d+(?::\d+)?$/, '');

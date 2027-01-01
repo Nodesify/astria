@@ -2,10 +2,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { randomUUID, createHash } from 'crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Serialize the entire read/modify/write operation, including shared user configs. */
 export function withInstallLock<T>(work: () => T): T {
+  if (preview.getStore()) return work();
   const user = createHash('sha256').update(os.homedir()).digest('hex').slice(0, 20);
   const lock = path.join(os.tmpdir(), `astria-install-${user}.lock`);
   let fd: number;
@@ -20,12 +22,50 @@ export function withInstallLock<T>(work: () => T): T {
   } finally { fs.closeSync(fd); fs.unlinkSync(lock); }
 }
 
+// Run the same synchronous installers for preview and apply. Reads of shared
+// files (e.g. Gemini settings and the ownership record) see earlier edits.
+const preview = new AsyncLocalStorage<Map<string, string | null>>();
+export interface FileChange { path: string; action: 'create' | 'update' | 'remove' | 'unchanged' }
+
+export function isInstallFile(file: string): boolean {
+  const planned = preview.getStore()?.get(file);
+  return planned === undefined ? fs.statSync(file, { throwIfNoEntry: false })?.isFile() === true : planned !== null;
+}
+
+export function readInstallText(file: string): string | undefined {
+  const planned = preview.getStore()?.get(file);
+  if (planned !== undefined) return planned ?? undefined;
+  try { return fs.readFileSync(file, 'utf8'); }
+  catch (error: any) { if (error.code !== 'ENOENT') throw error; }
+}
+
+export function previewInstall(work: () => void, writes = new Map<string, string | null>()): FileChange[] {
+  preview.run(writes, work);
+  return Array.from(writes, ([file, next]) => {
+    const original = readInstallText(file);
+    const action = original === next ? 'unchanged' : next === null ? 'remove'
+      : original === undefined ? 'create' : 'update';
+    return { path: file, action };
+  });
+}
+
+export function removeInstallFile(file: string) {
+  const writes = preview.getStore();
+  if (writes) writes.set(file, null);
+  else fs.unlinkSync(file);
+}
+
 /** A failed replacement never truncates the original. */
-export function writeTextAtomic(filePath: string, text: string): void {
+export function writeTextAtomic(filePath: string, text: string, initialMode = 0o600): void {
+  const writes = preview.getStore();
+  if (writes) {
+    writes.set(filePath, text);
+    return;
+  }
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, `.${path.basename(filePath)}.${randomUUID()}.astria-tmp`);
-  let mode = 0o600;
+  let mode = initialMode;
   try { mode = fs.statSync(filePath).mode; } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
   const fd = fs.openSync(tmp, 'wx', mode);
   try {

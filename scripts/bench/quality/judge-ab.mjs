@@ -129,12 +129,12 @@ function loadGolden(file, set) {
 }
 
 /// Parse ranked source files out of query NODE output. NODE lines look like
-/// `NODE <label> [id=<id> src=<path[:line]> community=<n>]`.
+/// `NODE <label> [src=<path[:line]>]`.
 function rankedFiles(text, cwd) {
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.startsWith('NODE ')) continue;
-    const m = line.match(/\bsrc=(.*?) (?:loc|community)=/);
+    const m = line.match(/\bsrc=(.*?)(?:\]\s*$| (?:loc|community)=)/);
     if (!m) continue;
     let f = m[1].replace(/:\d+(?::\d+)?$/, '').replaceAll('\\', '/');
     if (path.isAbsolute(f)) f = path.relative(cwd, f).replaceAll('\\', '/');

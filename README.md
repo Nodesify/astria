@@ -46,16 +46,21 @@ reviews list known gaps and leave the score unset. Use `--strict` for CI
 to fail on partial or unavailable coverage. See the
 [worked change review](packages/astria-cli/README.md#review-a-real-change).
 
-For a local index alone, run `astria run .`. This also builds a fresh `.astria/`
-index for projects that previously used `.graphify/`. To write agent configuration
-and install Git refresh hooks in a Git repository, use `astria setup`.
-Use `--no-git-hooks` to skip Git hooks and `astria --help-all` for advanced commands.
+## Explore in a terminal
+
+Run `astria` in your repository. Choose **Build a local index** to browse code,
+or **Connect a coding assistant** to select agents and preview their configuration.
+Search by symbol or file, inspect impact and related tests, then choose
+**Copy AI context** for the displayed page or **Copy CLI command** to repeat it.
 
 ```sh
-astria setup
+astria explore .                       # open a specific project
+astria setup --interactive             # choose scope, assistants and hooks
+astria setup --platform codex --dry-run # preview changes and conflicts
+astria setup --cli-only                # local indexing only
 ```
 
-It detects installed coding agents, registers the ones it finds, builds the graph when it is missing or stale, and runs a budgeted repo-map query as a smoke test. Use `--platform <name>`, `--all`, `--scope user` or `--no-build` when you want to control a step.
+For automation, `astria setup --platform codex --no-git-hooks --json` applies the plan and returns a first query. Use `--no-agent-hooks` to skip editor hooks. Run `astria doctor` to check versions and see repair steps. The [agent guide](website/docs/guides/mcp-and-agents.md) covers the Codex and Claude Code plugins.
 
 On Linux, the glibc packages (`linux-x64-gnu`, `linux-arm64-gnu`) load on systems with glibc 2.34 or newer — Ubuntu 22.04, Debian 12, RHEL 9 and later — and bring their own ONNX Runtime, so nothing else needs installing. Alpine and other musl systems use `linux-x64-musl`.
 
@@ -67,13 +72,24 @@ Intel Mac (`darwin-x64`), musl Linux and `windows-arm64` builds omit local embed
 astria run .                                # build .astria/
 astria map                                  # orient by source modules
 astria query "where is request authentication implemented"
+astria query "Who calls open_db?" --budget 500
+astria query "Where is open_db defined?" --view source --json
+astria callers open_db
+astria callees open_db
+astria tests open_db --depth 3
+astria source open_db
+astria context open_db --budget 500 --session db-edit
 astria explain <node-id>                     # inspect a returned symbol
 astria path <caller-id> <callee-id>           # follow relationships
 astria affected <node-id>                    # assess a proposed change
 astria update .                              # refresh after editing
 ```
 
-Use node IDs returned by the graph. Confirm important results against the linked source: name-derived call/import bindings are `RESOLVED`, and ambiguous targets remain `INFERRED`. `--detail high` restricts traversal to `EXTRACTED`/`DECLARED` facts. `affected` reports graph reachability; it cannot prove runtime behavior.
+For a proposed change, use `astria context <symbol>`. One page groups the definition, production callers, related tests and verified excerpts. Choose an exact ID if names collide. Only unchanged files can supply verified source after a local edit. Recheck stale relationships before relying on them.
+
+`--session db-edit` reuses snippet references across CLI calls for that task. Omit the flag to reread source. To diagnose setup, run `astria doctor --fix --dry-run` and review the managed files before using `astria doctor --fix`.
+
+Substitute a symbol from your project for `open_db`. Use `--view signature` for declaration details or `--view source` for short excerpts verified against the index. Reuse `snippetRefs` with `--seen` to skip lines you have read. The default text budget is 700 tokens. Use `--json` for node IDs and follow `nextCursor` when you need more results. Confirm important results against the linked source: name-derived call/import bindings are `RESOLVED`, and ambiguous targets remain `INFERRED`. `--detail high` restricts traversal to `EXTRACTED`/`DECLARED` facts. `affected` reports graph reachability; it cannot prove runtime behavior.
 
 Exclude files with `.astriaignore` (gitignore syntax). Graphs and reports live under `.astria/`; read `graph_report.md` for orientation. Unchanged source reuses extraction caches, while updates reconcile references across the current corpus. After upgrading, align the CLI, MCP server and Git hooks before running `astria update .`. Check `astria status` for the running and indexed rule versions.
 

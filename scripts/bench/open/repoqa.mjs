@@ -42,7 +42,7 @@ const files = (text, cwd) => {
   const out = [];
   for (const line of text.split('\n')) {
     if (!line.startsWith('NODE ')) continue;
-    const m = line.match(/\bsrc=(.*?) (?:loc|community)=/);
+    const m = line.match(/\bsrc=(.*?)(?:\]\s*$| (?:loc|community)=)/);
     if (!m) continue;
     let f = m[1].replace(/:\d+(?::\d+)?$/, '').replaceAll('\\', '/');
     if (path.isAbsolute(f)) f = path.relative(cwd, f).replaceAll('\\', '/');
@@ -50,7 +50,7 @@ const files = (text, cwd) => {
   }
   return out;
 };
-const labels = (text) => [...text.matchAll(/^NODE (.+?) \[id=/gm)].map(m => m[1]);
+const labels = (text) => [...text.matchAll(/^NODE (.+?) \[(?:src|id)=/gm)].map(m => m[1]);
 
 const rows = [];
 const failed = []; // a repo that could not be evaluated: the sample is then

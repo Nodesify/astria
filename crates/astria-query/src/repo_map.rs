@@ -11,21 +11,32 @@ pub fn repo_map(
     budget: i64,
     min_strength: f64,
 ) -> astria_core::Result<(String, usize)> {
+    repo_map_with_header(db, db_path, budget, min_strength, "")
+}
+
+pub fn repo_map_with_header(
+    db: &Connection,
+    db_path: &str,
+    budget: i64,
+    min_strength: f64,
+    header: &str,
+) -> astria_core::Result<(String, usize)> {
     let token_budget = usize::try_from(budget)
         .ok()
-        .filter(|n| *n > 0)
+        .filter(|n| (1..=100_000).contains(n))
         .ok_or_else(|| {
             astria_core::AstriaError::Graph(
                 "budget must be a positive o200k_base token count".into(),
             )
         })?;
     let empty_response = |message: &str| {
-        if count_response_tokens(message) > token_budget {
+        let message = format!("{header}{message}");
+        if count_response_tokens(&message) > token_budget {
             Err(astria_core::AstriaError::Graph(
                 "budget is too small for a repo-map response".into(),
             ))
         } else {
-            Ok((message.to_string(), 0))
+            Ok((message, 0))
         }
     };
     let loaded = load_graph_snapshot(db, db_path)?;
@@ -117,52 +128,41 @@ pub fn repo_map(
 
     // Emit within budget.
     let mut order: Vec<usize> = (0..n).collect();
+    let production: Vec<bool> = (0..n)
+        .map(|i| {
+            file_symbols[i].iter().any(|(idx, _)| {
+                let n = &loaded.graph[*idx];
+                n.file_type == "code" && n.source_line.is_some() && !label_is_file(&n.label)
+            }) && !is_testish_path(&files[i])
+        })
+        .collect();
     order.sort_by(|a, b| {
-        rank[*b]
-            .partial_cmp(&rank[*a])
-            .unwrap_or(std::cmp::Ordering::Equal)
+        production[*b]
+            .cmp(&production[*a])
+            .then_with(|| rank[*b].total_cmp(&rank[*a]))
             .then_with(|| files[*a].cmp(&files[*b]))
     });
 
-    let mut out = format!("Repo map ({} files, PageRank-ranked):\n", n);
-    let mut shown = 0usize;
-    for &fi in &order {
-        let mut block = format!("\n{} (rank {:.4})\n", files[fi], rank[fi]);
-        for (idx, deg) in &file_symbols[fi] {
-            let node = &loaded.graph[*idx];
-            block.push_str(&format!(
-                "  - {} [id={}] (degree {})\n",
-                node.label, node.id, deg
-            ));
-        }
-        let footer = if shown + 1 < n {
-            format!(
-                "\n... (map truncated: {} of {} files; raise --budget for more)\n",
-                shown + 1,
-                n
-            )
-        } else {
-            String::new()
-        };
-        if count_response_tokens(&format!("{out}{block}{footer}")) > token_budget {
-            let footer = format!(
-                "\n... (map truncated: {} of {} files; raise --budget for more)\n",
-                shown, n
-            );
-            if count_response_tokens(&format!("{out}{footer}")) <= token_budget {
-                out.push_str(&footer);
+    let heading = format!("{header}Repo map ({n} files, production first):\n");
+    let (out, next) = page_with_footer(
+        &heading,
+        n,
+        0,
+        budget,
+        |pos| {
+            let fi = order[pos];
+            let mut block = format!("{}\n", files[fi]);
+            for (idx, _) in &file_symbols[fi] {
+                let node = &loaded.graph[*idx];
+                let at = node
+                    .source_line
+                    .map(|l| format!(":{l}"))
+                    .unwrap_or_default();
+                block.push_str(&format!("  {}{at}\n", node.label));
             }
-            break;
-        }
-        out.push_str(&block);
-        shown += 1;
-    }
-
-    if count_response_tokens(&out) > token_budget || shown == 0 {
-        return Err(astria_core::AstriaError::Graph(
-            "budget is too small for a complete repo-map record".into(),
-        ));
-    }
-
-    Ok((out, shown))
+            block
+        },
+        |shown| format!("\n(map truncated: {shown}/{n} files)\n"),
+    )?;
+    Ok((out, next.unwrap_or(n)))
 }

@@ -6,6 +6,29 @@ this file is the per-version summary.
 
 ## [Unreleased]
 
+## [2.3.0] — 2027-01-01
+
+- Use `astria context <symbol> --budget 500` or MCP `query_graph` with
+  `context: true` to see the definition, production callers, related tests
+  and indirect impact in one page. Choose an exact ID when a name is ambiguous.
+- Impact results distinguish runnable tests from fixtures, benchmarks and
+  examples. Structured results include the shortest evidence path and its
+  weakest link.
+- Local edits can leave verified excerpts available in unchanged files.
+  Snippet references carry across compatible index updates. Pass `--session`
+  to reuse them across CLI commands for one task.
+- `astria setup --interactive` previews integrations and can open Explorer
+  after indexing. Explorer searches symbols by name or path and can copy a
+  context page or its CLI command.
+- `astria doctor --fix --dry-run` previews changes to managed integrations.
+  `astria doctor --fix` repairs registered settings and existing managed hooks.
+- Route English and Chinese code questions to definitions, direct callers, callees, paths, impact analysis or Git review. Rank nearby source matches alongside graph evidence.
+- Group impact results by file and evidence. Budget complete rendered pages, including metadata, at 700 tokens by default. Use `--view signature`, `--view source` and `--seen` for progressive reading.
+- MCP sends compact metadata and a single text body by default. Request `structured: true` for typed query records and affected hits. Inspect response size and pagination with `astria usage`.
+- Check release alignment across the native binary, CLI, PATH and installed hooks. Session startup reports freshness without injecting a repository map.
+- Local usage summaries cover CLI, MCP and Explorer, including failed requests,
+  response tokens and latency percentiles when measured.
+
 ## [2.2.0] — 2026-12-31
 
 - `affected` prefers located code over string references. The CLI and MCP

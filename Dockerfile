@@ -36,6 +36,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY packages packages
 COPY scripts scripts
+COPY skills/astria/SKILL.md skills/astria/SKILL.md
 
 # The native module: same commands CI runs (cargo build → copy cdylib to
 # dist/astria.node). Embeddings (fastembed/ONNX) are on by default; build

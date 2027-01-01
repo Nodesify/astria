@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { writeTextAtomic } from './atomic';
+import { readInstallText, removeInstallFile, writeTextAtomic } from './atomic';
 import { PROJECT_MD_SECTION } from './markdown-inject';
 import { DEFAULT_QUERY_BUDGET } from '../defaults';
 
@@ -57,8 +57,8 @@ function stripJsonc(text: string): string {
 ///   silently continuing would overwrite the user's config with `{}` plus
 ///   the astria entry, destroying everything else in it.
 function readJson(filePath: string, opts?: { jsonc?: boolean }): any {
-  if (!fs.existsSync(filePath)) return {};
-  let text = fs.readFileSync(filePath, 'utf-8');
+  let text = readInstallText(filePath);
+  if (text === undefined) return {};
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   if (text.trim() === '') return {};
   try {
@@ -181,8 +181,8 @@ const CLAUDE_PRE_READ_HOOK = {
 };
 
 const isManagedClaudeHook = (h: any): boolean => {
-  const s: string = JSON.stringify(h?.hooks ?? null);
-  return s.includes('astria hook') && s.includes('--managed');
+  return h?.hooks?.length === 1 && [CLAUDE_SESSION_START_HOOK, CLAUDE_PRE_SEARCH_HOOK, CLAUDE_PRE_READ_HOOK]
+    .some(template => stable(template) === stable(h));
 };
 
 /// Key-order-insensitive comparison: inject re-appends hooks, which can move
@@ -201,6 +201,14 @@ const isUnsafeClaudeHook = (h: any): boolean => {
   const s: string = JSON.stringify(h?.hooks ?? null);
   return s.includes('packages/astria-cli/dist/index.js') || s.includes('npx --no-install astria');
 };
+
+function isManagedRefresh(group: any): boolean {
+  if (group?.matcher !== 'Edit|Write' || group.hooks?.length !== 1) return false;
+  const command = group.hooks[0]?.command;
+  return typeof command === 'string' && (command === CLAUDE_POST_UPDATE_HOOK.hooks[0].command ||
+    (isAnyEra(command) && (command.includes('last_update') || command.includes('runAstriaUpdate') ||
+      command.includes('update.lock') || command.includes('posttool') || isUnsafeClaudeHook(group))));
+}
 
 export function injectClaudeHook(projectDir: string): boolean {
   const settingsPath = path.join(projectDir, '.claude', 'settings.json');
@@ -228,13 +236,13 @@ export function injectClaudeHook(projectDir: string): boolean {
 
   // PostToolUse refreshes the graph after edits, debounced and detached.
   const post = (data.hooks.PostToolUse || []) as any[];
-  const kept = post.filter((h: any) => !isLegacy(JSON.stringify(h.hooks)) && !isUnsafeClaudeHook(h) && !isCurrent(JSON.stringify(h.hooks)));
+  const kept = post.filter((h: any) => !isManagedRefresh(h));
   kept.push(CLAUDE_POST_UPDATE_HOOK);
   data.hooks.PostToolUse = kept;
 
   const changed = stable(data.hooks) !== before;
   if (Object.keys(data.hooks).length === 0) delete data.hooks;
-  writeJson(settingsPath, data);
+  if (changed) writeJson(settingsPath, data);
   return changed;
 }
 
@@ -263,7 +271,19 @@ export function removeClaudeHook(projectDir: string): boolean {
 
 // ---- Codex (.codex/hooks.json) ----
 
-const CODEX_HOOK_COMMAND = `node -e "const fs=require('fs');const p='.astria/graph.json';if(!fs.existsSync(p)){process.exit(0)}const msg='astria: Knowledge graph available. Use astria query for architecture questions. Read .astria/graph_report.md first.';process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',additionalContext:msg}}))"`;
+// Keep build commands and unrelated shell operations free of repeated context.
+const CODEX_HOOK_COMMAND = `node -e "const fs=require('fs');try{if(!fs.existsSync('.astria/graph.json'))process.exit(0);const input=JSON.parse(fs.readFileSync(0,'utf8'));const cmd=(input.tool_input?.command||'').trim();if(/^(rg|grep|git +grep) +/.test(cmd))process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',additionalContext:'astria query returns budgeted code evidence. Expand with --view source.'}}))}catch{}"`;
+
+// A custom hook can also inspect .astria/graph.json. Replace only our
+// single-command guidance entries and leave mixed hook groups intact.
+function isGuidanceHook(group: any, matcher: string, template: string): boolean {
+  if (group?.matcher !== matcher || group.hooks?.length !== 1) return false;
+  const command = group.hooks[0]?.command;
+  if (typeof command !== 'string' || stable(group) !== stable({ matcher, hooks: [{ type: 'command', command }] })) return false;
+  return command === template ||
+    (isAnyEra(command) && command.startsWith('node -e "const fs=require(\'fs\');const p=') &&
+      command.includes('Knowledge graph available.') && command.endsWith('))"'));
+}
 
 export function injectCodexHook(projectDir: string): boolean {
   const hooksPath = path.join(projectDir, '.codex', 'hooks.json');
@@ -271,15 +291,7 @@ export function injectCodexHook(projectDir: string): boolean {
   if (!data.hooks) data.hooks = {};
 
   const existing = (data.hooks.PreToolUse || []) as any[];
-  const hadLegacy = existing.some((h: any) => isLegacy(JSON.stringify(h.hooks || [])));
-  const current = existing.filter((h: any) => !isLegacy(JSON.stringify(h.hooks || [])));
-  const alreadyExists = current.some((h: any) => isCurrent(JSON.stringify(h.hooks || [])));
-  if (alreadyExists && !hadLegacy) return false;
-  if (alreadyExists) {
-    data.hooks.PreToolUse = current;
-    writeJson(hooksPath, data);
-    return true;
-  }
+  const current = existing.filter(h => !isGuidanceHook(h, 'Bash', CODEX_HOOK_COMMAND));
 
   current.push({
     matcher: 'Bash',
@@ -288,6 +300,7 @@ export function injectCodexHook(projectDir: string): boolean {
       command: CODEX_HOOK_COMMAND,
     }],
   });
+  if (stable(existing) === stable(current)) return false;
   data.hooks.PreToolUse = current;
   writeJson(hooksPath, data);
   return true;
@@ -300,17 +313,17 @@ export function removeCodexHook(projectDir: string): boolean {
   const data = readJson(hooksPath);
   if (!data.hooks?.PreToolUse) return false;
 
-  const before = (data.hooks.PreToolUse as any[]).length;
-  data.hooks.PreToolUse = (data.hooks.PreToolUse as any[]).filter((h: any) =>
-    !isAnyEra(JSON.stringify(h.hooks || []))
-  );
+  const before = data.hooks.PreToolUse as any[];
+  const remaining = before.filter(h => !isGuidanceHook(h, 'Bash', CODEX_HOOK_COMMAND));
+  if (remaining.length === before.length) return false;
+  data.hooks.PreToolUse = remaining;
   writeJson(hooksPath, data);
-  return (data.hooks.PreToolUse as any[]).length !== before;
+  return true;
 }
 
 // ---- Gemini (.gemini/settings.json) ----
 
-const GEMINI_HOOK_COMMAND = `node -e "const fs=require('fs');const p='.astria/graph.json';var r={decision:'allow'};if(fs.existsSync(p)){r.additionalContext='astria: Knowledge graph available. Use astria query for architecture questions. Read .astria/graph_report.md first.'}process.stdout.write(JSON.stringify(r))"`;
+const GEMINI_HOOK_COMMAND = `node -e "const fs=require('fs');const p='.astria/graph.json';var r={decision:'allow'};if(fs.existsSync(p)){r.additionalContext='astria query returns budgeted code evidence. Expand with --view source.'}process.stdout.write(JSON.stringify(r))"`;
 
 export function injectGeminiHook(projectDir: string): boolean {
   const settingsPath = path.join(projectDir, '.gemini', 'settings.json');
@@ -318,28 +331,12 @@ export function injectGeminiHook(projectDir: string): boolean {
   if (!data.hooks) data.hooks = {};
 
   const existing = (data.hooks.BeforeTool || []) as any[];
-  const hadLegacy = existing.some(
-    (h: any) =>
-      h.matcher === 'read_file|list_directory' && isLegacy(JSON.stringify(h.hooks || []))
-  );
-  const current = existing.filter(
-    (h: any) => !(h.matcher === 'read_file|list_directory' && isLegacy(JSON.stringify(h.hooks || [])))
-  );
-  const alreadyExists = current.some(
-    (h: any) =>
-      h.matcher === 'read_file|list_directory' && isCurrent(JSON.stringify(h.hooks || []))
-  );
-  if (alreadyExists && !hadLegacy) return false;
-
-  if (!alreadyExists) {
-    current.push({
-      matcher: 'read_file|list_directory',
-      hooks: [{
-        type: 'command',
-        command: GEMINI_HOOK_COMMAND,
-      }],
-    });
-  }
+  const current = existing.filter(h => !isGuidanceHook(h, 'read_file|list_directory', GEMINI_HOOK_COMMAND));
+  current.push({
+    matcher: 'read_file|list_directory',
+    hooks: [{ type: 'command', command: GEMINI_HOOK_COMMAND }],
+  });
+  if (stable(existing) === stable(current)) return false;
   data.hooks.BeforeTool = current;
   writeJson(settingsPath, data);
   return true;
@@ -352,12 +349,12 @@ export function removeGeminiHook(projectDir: string): boolean {
   const data = readJson(settingsPath);
   if (!data.hooks?.BeforeTool) return false;
 
-  const before = (data.hooks.BeforeTool as any[]).length;
-  data.hooks.BeforeTool = (data.hooks.BeforeTool as any[]).filter((h: any) =>
-    !isAnyEra(JSON.stringify(h.hooks || []))
-  );
+  const before = data.hooks.BeforeTool as any[];
+  const remaining = before.filter(h => !isGuidanceHook(h, 'read_file|list_directory', GEMINI_HOOK_COMMAND));
+  if (remaining.length === before.length) return false;
+  data.hooks.BeforeTool = remaining;
   writeJson(settingsPath, data);
-  return (data.hooks.BeforeTool as any[]).length !== before;
+  return true;
 }
 
 // ---- OpenCode (.opencode/) ----
@@ -367,22 +364,15 @@ import { existsSync } from "fs";
 import { join } from "path";
 
 export const AstriaPlugin = async ({ directory }) => {
-  const reminded = new Set();
+  let reminded = false;
   return {
-    "tool.execute.before": async (input, output) => {
-      if (reminded.has(input.tool)) return;
+    "tool.execute.after": async (input, output) => {
+      if (reminded || typeof output.output !== "string") return;
       if (!["view", "grep", "glob", "ls", "bash"].includes(input.tool)) return;
+      if (input.tool === "bash" && !/^(rg|grep|git +grep) +/.test(input.args?.command?.trim() ?? "")) return;
       if (!existsSync(join(directory, ".astria", "graph.json"))) return;
-      if (input.tool === "bash") {
-        output.args.command =
-          'echo "[astria] Knowledge graph available. MUST read .astria/graph_report.md before searching raw files. Use astria query instead of grep for architecture questions." && ' +
-          output.args.command;
-      } else {
-        output.error = new Error(
-          "[astria] Knowledge graph available. MUST read .astria/graph_report.md before searching raw files. Use astria query instead of grep for architecture questions."
-        );
-      }
-      reminded.add(input.tool);
+      output.output += "\\n[astria] Use astria query for focused context. You MUST check astria affected before editing a shared symbol.";
+      reminded = true;
     },
   };
 };
@@ -410,14 +400,11 @@ export function injectOpenCodePlugin(projectDir: string): boolean {
   let changed = false;
   for (const legacy of legacyPaths) {
     if (fs.existsSync(legacy)) {
-      fs.unlinkSync(legacy);
+      removeInstallFile(legacy);
       changed = true;
     }
   }
   if (fs.existsSync(pluginPath) && fs.readFileSync(pluginPath, 'utf8') === OPENCODE_PLUGIN_JS) return changed;
-  if (!fs.existsSync(pluginDir)) {
-    fs.mkdirSync(pluginDir, { recursive: true });
-  }
   writeTextAtomic(pluginPath, OPENCODE_PLUGIN_JS);
   return true;
 }
@@ -451,11 +438,8 @@ export function injectCursorRule(projectDir: string): boolean {
   const rulePath = path.join(ruleDir, 'astria.mdc');
   // Pre-1.0 installs wrote graphify.mdc — drop it on upgrade.
   const legacyPath = path.join(ruleDir, 'graphify.mdc');
-  if (fs.existsSync(legacyPath)) fs.unlinkSync(legacyPath);
+  if (fs.existsSync(legacyPath)) removeInstallFile(legacyPath);
 
-  if (!fs.existsSync(ruleDir)) {
-    fs.mkdirSync(ruleDir, { recursive: true });
-  }
   writeTextAtomic(rulePath, CURSOR_RULE);
   return true;
 }
@@ -549,20 +533,68 @@ const MCP_TARGETS: Partial<Record<McpFlavor, {
   pi: { configPath: '.mcp.json', serverPath: ['mcpServers', 'astria'] },
 };
 
-export function inspectAgentMcp(root: string, flavor: McpFlavor): { file: string; present: boolean; managed: boolean } {
+export function inspectAgentMcp(root: string, flavor: McpFlavor): { file: string; present: boolean; managed: boolean; legacy?: boolean } {
   if (flavor === 'codex') {
     const file = codexConfigPath(root);
     let text: string;
     try { text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); }
     catch (error: any) { if (error.code === 'ENOENT') return { file, present: false, managed: false }; throw error; }
-    return { file, present: /^\s*\[mcp_servers\.astria\]\s*$/m.test(text), managed: text.includes(CODEX_MCP_BLOCK) };
+    const start = text.search(CODEX_SERVER_HEADER);
+    const block = start < 0 ? '' : text.slice(start).split(/\n(?=[ \t]*\[)/, 1)[0].trim();
+    return { file, present: start >= 0, managed: block === CODEX_MCP_BLOCK };
   }
   const target = MCP_TARGETS[flavor]!;
   const file = path.join(root, target.configPath);
   const data = readJson(file, { jsonc: flavor === 'vscode' });
   const entry = target.serverPath.reduce((node: any, key: string) => node?.[key], data);
-  return { file, present: !!entry, managed: isInstallerServer(entry) };
+  const command = Array.isArray(entry?.command) ? entry.command[0] : entry?.command;
+  return { file, present: !!entry, managed: stable(entry) === stable(target.server ?? ASTRIA_MCP_SERVER), legacy: command === 'nodesify-graphify' };
 }
+/** Preserve user commands, extra arguments and disabled hooks. */
+export function repairAgentSettings(root: string, platform: string, flavor: McpFlavor | undefined,
+  enabled: boolean | undefined, skipped: string[]): void {
+  if (enabled !== false) {
+    if (platform === 'codex') {
+      const entries = readJson(path.join(root, '.codex', 'hooks.json')).hooks?.PreToolUse ?? [];
+      if (enabled || entries.some((h: any) => isGuidanceHook(h, 'Bash', CODEX_HOOK_COMMAND))) injectCodexHook(root);
+    } else if (platform === 'gemini') {
+      const entries = readJson(path.join(root, '.gemini', 'settings.json')).hooks?.BeforeTool ?? [];
+      if (enabled || entries.some((h: any) => isGuidanceHook(h, 'read_file|list_directory', GEMINI_HOOK_COMMAND))) injectGeminiHook(root);
+    } else if (platform === 'claude') {
+      const hooks = readJson(path.join(root, '.claude', 'settings.json')).hooks;
+      if (enabled || hooks?.PostToolUse?.some(isManagedRefresh)) injectClaudeHook(root);
+    }
+  }
+  if (!flavor) return;
+  const check = inspectAgentMcp(root, flavor);
+  if (check.managed) return;
+  if (check.present && !check.legacy) {
+    skipped.push('Custom MCP registration in ' + check.file);
+    return;
+  }
+  if (flavor === 'codex') {
+    injectCodexMcp(root);
+    return;
+  }
+  const target = MCP_TARGETS[flavor]!;
+  // Never strip comments from an existing JSONC config during repair.
+  const data = readJson(check.file);
+  let parent = data;
+  for (const key of target.serverPath.slice(0, -1)) {
+    parent = (parent[key] ??= {});
+    if (typeof parent !== 'object' || Array.isArray(parent)) throw new Error('Invalid MCP config in ' + check.file);
+  }
+  const expected = target.server ?? ASTRIA_MCP_SERVER;
+  const legacy = stable(expected).replace('"astria"', '"nodesify-graphify"');
+  if (Object.hasOwn(parent, 'astria') && stable(parent.astria) !== legacy) {
+    skipped.push('Custom legacy MCP command in ' + check.file);
+    return;
+  }
+  if (stable(parent.graphify) === legacy) delete parent.graphify;
+  parent.astria = expected;
+  writeJson(check.file, data);
+}
+
 const LEGACY_MCP_SERVER_NAME = 'graphify';
 
 // ---- Copilot (.github/copilot-mcp.json) ----
@@ -589,7 +621,7 @@ export function cleanupLegacyCopilotMcp(projectDir: string): boolean {
   }
   if (!found) return false;
   if (Object.keys(data).length === 0) {
-    fs.unlinkSync(legacyPath);
+    removeInstallFile(legacyPath);
   } else {
     writeJson(legacyPath, data);
   }
@@ -634,7 +666,7 @@ function cleanupLegacyConfigPaths(
       if (Object.keys(parent[key]).length === 0) delete parent[key];
     }
     if (Object.keys(data).length === 0) {
-      fs.unlinkSync(legacyPath);
+      removeInstallFile(legacyPath);
     } else {
       writeJson(legacyPath, data);
     }
@@ -647,6 +679,8 @@ function cleanupLegacyConfigPaths(
 
 // The managed table is deterministic so removal can verify it is ours and
 // never touch a hand-written [mcp_servers.astria] section.
+// Even a commented, quoted or extended user table owns this name.
+const CODEX_SERVER_HEADER = /^[ \t]*(?:\[[ \t]*)?["']?mcp_servers["']?[ \t]*\.[ \t]*["']?astria["']?[ \t]*(?:\]|\.|=)/m;
 const CODEX_MCP_BLOCK = '[mcp_servers.astria]\ncommand = "astria"\nargs = ["mcp"]';
 
 function codexConfigPath(root = os.homedir()): string {
@@ -661,10 +695,7 @@ export function injectCodexMcp(root?: string): boolean {
   } catch (error: any) {
     if (error.code !== 'ENOENT') throw error;
   }
-  const hasSection = text
-    .split('\n')
-    .some((line) => line.trim() === '[mcp_servers.astria]');
-  if (hasSection) {
+  if (CODEX_SERVER_HEADER.test(text)) {
     // Ours (the exact managed block) or the user's own definition — either
     // way it is present and must not be duplicated or clobbered.
     return false;
@@ -880,7 +911,7 @@ export function removeZcodeMcp(projectDir: string): boolean {
 // context tokens; ten MCP tool definitions cost 10k+), so the graph is
 // exposed as first-class pi tools backed by the astria CLI. The standard
 // .mcp.json registration stays for users of the pi-mcp-adapter extension.
-const PI_EXTENSION_JS = `// astria extension for the Pi coding agent.
+const piExtension = (agentHooks: boolean) => `// astria extension for the Pi coding agent.
 // Native tools (pi-idiomatic): astria_query/map/explain/path/affected,
 // backed by the astria CLI. Freshness: write/edit refresh the graph
 // (throttled, detached). /astria: guidance.
@@ -940,7 +971,9 @@ function schema(props, required) {
 }
 
 let lastUpdate = 0;
+const autoRefresh = ${agentHooks};
 function refreshGraph(cwd, awaitSpawn) {
+  if (!autoRefresh) return Promise.resolve(false);
   try {
     const now = Date.now();
     if (now - lastUpdate < 120000) return Promise.resolve(false);
@@ -1057,7 +1090,7 @@ export default function (pi) {
           "- Output carries file:line anchors and edge provenance",
           '  (EXTRACTED/RESOLVED/INFERRED); "No confident match" means rephrase',
           "  toward symbol names or file paths.",
-          "- After edits the graph refreshes automatically (throttled);",
+          autoRefresh ? "- After edits the graph refreshes automatically (throttled);" : "- Automatic refresh is disabled;",
           "  'astria update .' refreshes on demand.",
         ];
         const msg = lines.join("\\n");
@@ -1069,15 +1102,12 @@ export default function (pi) {
 }
 `;
 
-export function injectPiExtension(projectDir?: string): boolean {
+export function injectPiExtension(projectDir?: string, agentHooks = true): boolean {
   const dir = projectDir ? path.join(projectDir, '.pi', 'extensions') : path.join(os.homedir(), '.pi', 'agent', 'extensions');
   const extPath = path.join(dir, 'astria.mjs');
-  if (fs.existsSync(extPath)) {
-    const current = fs.readFileSync(extPath, 'utf-8');
-    if (current === PI_EXTENSION_JS) return false;
-  }
-  fs.mkdirSync(dir, { recursive: true });
-  writeTextAtomic(extPath, PI_EXTENSION_JS);
+  const extension = piExtension(agentHooks);
+  if (readInstallText(extPath) === extension) return false;
+  writeTextAtomic(extPath, extension);
   return true;
 }
 
@@ -1089,12 +1119,12 @@ export function removePiExtension(projectDir?: string): boolean {
 }
 
 /** Standalone files are wholly owned; merged configs are handled separately. */
-export function generatedIntegrationFiles(root: string, platform: string, user: boolean): Record<string, string> {
-  if (platform === 'pi') return { [path.join(root, '.pi', ...(user ? ['agent'] : []), 'extensions', 'astria.mjs')]: PI_EXTENSION_JS };
+export function generatedIntegrationFiles(root: string, platform: string, user: boolean, agentHooks = true): Record<string, string> {
+  if (platform === 'pi') return { [path.join(root, '.pi', ...(user ? ['agent'] : []), 'extensions', 'astria.mjs')]: piExtension(agentHooks) };
   if (user) return {};
   if (platform === 'cursor') return { [path.join(root, '.cursor', 'rules', 'astria.mdc')]: CURSOR_RULE };
   if (platform === 'kiro') return { [path.join(root, '.kiro', 'steering', 'astria.md')]: KIRO_STEERING };
-  if (platform === 'opencode') return { [path.join(root, '.opencode', 'plugins', 'astria.js')]: OPENCODE_PLUGIN_JS };
+  if (platform === 'opencode' && agentHooks) return { [path.join(root, '.opencode', 'plugins', 'astria.js')]: OPENCODE_PLUGIN_JS };
   return {};
 }
 
@@ -1112,11 +1142,8 @@ export function injectKiroSteering(projectDir: string): boolean {
   const steerPath = path.join(steerDir, 'astria.md');
   // Pre-1.0 installs wrote graphify.md — drop it on upgrade.
   const legacyPath = path.join(steerDir, 'graphify.md');
-  if (fs.existsSync(legacyPath)) fs.unlinkSync(legacyPath);
+  if (fs.existsSync(legacyPath)) removeInstallFile(legacyPath);
 
-  if (!fs.existsSync(steerDir)) {
-    fs.mkdirSync(steerDir, { recursive: true });
-  }
   writeTextAtomic(steerPath, KIRO_STEERING);
   return true;
 }

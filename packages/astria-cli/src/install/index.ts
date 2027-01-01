@@ -2,9 +2,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { createHash } from 'crypto';
-import { withInstallLock, writeTextAtomic } from './atomic';
+import { isInstallFile, readInstallText, withInstallLock, writeTextAtomic } from './atomic';
 import { InstallScope, installRoot, readInstallState, saveInstallState } from './state';
-import { PLATFORMS, PLATFORM_NAMES, PlatformConfig } from './platforms';
+import { PLATFORMS, PLATFORM_NAMES, PlatformConfig, supportsUserScope } from './platforms';
 import { injectSection, removeSection, PROJECT_MD_SECTION, SKILL_REGISTRATION, SectionResult } from './markdown-inject';
 import {
   injectCodexMcp, removeCodexMcp,
@@ -41,7 +41,7 @@ const AGENTS_INSTRUCTION_FILES = ['AGENTS.md', path.join('.claude', 'AGENTS.md')
 export function claudeInstructionsFile(projectDir: string): string {
   for (const name of [...CLAUDE_INSTRUCTION_FILES, ...AGENTS_INSTRUCTION_FILES]) {
     const file = path.join(projectDir, name);
-    if (fs.existsSync(file) && fs.statSync(file).isFile()) return file;
+    if (isInstallFile(file)) return file;
   }
   return path.join(projectDir, 'CLAUDE.md');
 }
@@ -73,9 +73,9 @@ function removeFile(file: string): string {
   catch (error: any) { if (error.code === 'ENOENT') return `Not found: ${file}`; throw error; }
 }
 
-function generatedFiles(platform: string, root: string, scope: InstallScope, requireSource = true): Record<string, string> {
+export function generatedFiles(platform: string, root: string, scope: InstallScope, requireSource = true, agentHooks = true): Record<string, string> {
   const cfg = PLATFORMS[platform];
-  const files = generatedIntegrationFiles(root, platform, scope === 'user');
+  const files = generatedIntegrationFiles(root, platform, scope === 'user', agentHooks);
   if (cfg.skillFile) {
     try { files[skillDstPath(cfg, root)] = fs.readFileSync(path.join(getSkillDir(), cfg.skillFile), 'utf8'); }
     catch (error: any) { if (requireSource || error.code !== 'ENOENT') throw error; files[skillDstPath(cfg, root)] = ''; }
@@ -86,16 +86,15 @@ function generatedFiles(platform: string, root: string, scope: InstallScope, req
 const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex');
 function checkOwnedFiles(files: Record<string, string>, recorded: Record<string, string>): void {
   for (const [file, expected] of Object.entries(files)) {
-    let current: string;
-    try { current = fs.readFileSync(file, 'utf8'); }
-    catch (error: any) { if (error.code === 'ENOENT') continue; throw error; }
+    const current = readInstallText(file);
+    if (current === undefined) continue;
     if (fingerprint(current) !== (recorded[file] ?? fingerprint(expected))) {
       throw new Error(`Customized file retained: ${file}. Back it up and move it out of the managed location before retrying.`);
     }
   }
 }
 
-function userIntegration(platform: string, root: string, remove: boolean, remaining: string[]): string[] {
+function userIntegration(platform: string, root: string, remove: boolean, remaining: string[], agentHooks = true): string[] {
   const cfg = PLATFORMS[platform];
   const messages: string[] = [];
   if (!cfg.skillFile && platform !== 'pi' && platform !== 'codex') {
@@ -114,31 +113,31 @@ function userIntegration(platform: string, root: string, remove: boolean, remain
     messages.push(`User Codex MCP: ${changed ? (remove ? 'removed' : 'installed') : 'unchanged'}`);
   }
   if (platform === 'pi') {
-    const changed = remove ? removePiExtension() : injectPiExtension();
+    const changed = remove ? removePiExtension() : injectPiExtension(undefined, agentHooks);
     messages.push(`User Pi extension: ${changed ? (remove ? 'removed' : 'installed') : 'unchanged'}`);
   }
   return messages;
 }
 
-export function installPlatform(platform: string, projectDir: string, scope: InstallScope = 'project'): string[] {
+export function installPlatform(platform: string, projectDir: string, scope: InstallScope = 'project', agentHooks = true): string[] {
   if (!PLATFORMS[platform]) throw new Error(`Unknown platform: ${platform}`);
-  if (scope === 'user' && ((!PLATFORMS[platform].skillFile && platform !== 'pi') || PLATFORMS[platform].skillScope === 'project')) throw new Error(`${platform} has no user-scoped integration; use --scope project.`);
+  if (scope === 'user' && !supportsUserScope(platform)) throw new Error(`${platform} has no user-scoped integration; use --scope project.`);
   return withInstallLock(() => {
     const state = readInstallState(projectDir, scope);
     const root = installRoot(projectDir, scope);
-    const files = generatedFiles(platform, root, scope);
+    const files = generatedFiles(platform, root, scope, true, agentHooks);
     checkOwnedFiles(files, state.files);
     // Record before writing: a partial install remains discoverable and removable.
     if (!state.platforms.includes(platform)) state.platforms.push(platform);
+    (state.agentHooks ??= {})[platform] = agentHooks;
     saveInstallState(projectDir, scope, state);
     try {
-      const messages = scope === 'user' ? userIntegration(platform, root, false, []) : installPlatformRaw(platform, root);
+      const messages = scope === 'user' ? userIntegration(platform, root, false, [], agentHooks) : installPlatformRaw(platform, root, agentHooks);
       return [`Scope: ${scope} (${root})`, ...messages];
     } finally {
       // Preserve old fingerprints after an interrupted upgrade; capture only files actually written.
       for (const [file, content] of Object.entries(files)) {
-        try { if (fs.readFileSync(file, 'utf8') === content) state.files[file] = fingerprint(content); }
-        catch (error: any) { if (error.code !== 'ENOENT') throw error; }
+        if (readInstallText(file) === content) state.files[file] = fingerprint(content);
       }
       saveInstallState(projectDir, scope, state);
     }
@@ -147,7 +146,7 @@ export function installPlatform(platform: string, projectDir: string, scope: Ins
 
 export function uninstallPlatform(platform: string, projectDir: string, scope: InstallScope = 'project'): string[] {
   if (!PLATFORMS[platform]) throw new Error(`Unknown platform: ${platform}`);
-  if (scope === 'user' && ((!PLATFORMS[platform].skillFile && platform !== 'pi') || PLATFORMS[platform].skillScope === 'project')) throw new Error(`${platform} has no user-scoped integration; use --scope project.`);
+  if (scope === 'user' && !supportsUserScope(platform)) throw new Error(`${platform} has no user-scoped integration; use --scope project.`);
   return withInstallLock(() => {
     const state = readInstallState(projectDir, scope);
     const remaining = state.platforms.filter(p => p !== platform);
@@ -155,6 +154,7 @@ export function uninstallPlatform(platform: string, projectDir: string, scope: I
     const files = generatedFiles(platform, root, scope, false);
     checkOwnedFiles(files, state.files);
     const messages = scope === 'user' ? userIntegration(platform, root, true, remaining) : uninstallPlatformRaw(platform, root, remaining);
+    if (state.agentHooks) delete state.agentHooks[platform];
     state.platforms = remaining;
     const retained = new Set(remaining.flatMap(p => Object.keys(generatedFiles(p, root, scope, false))));
     for (const file of Object.keys(files)) if (!retained.has(file)) delete state.files[file];
@@ -203,14 +203,10 @@ function copyFile(src: string, dst: string) {
   if (!path.isAbsolute(dst) || dst.split(/[\\/]/).includes('..')) {
     throw new Error(`Unsafe destination: ${dst}`);
   }
-  const dir = path.dirname(dst);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
   writeTextAtomic(dst, fs.readFileSync(src, 'utf8'));
 }
 
-function installPlatformRaw(platform: string, projectDir: string): string[] {
+function installPlatformRaw(platform: string, projectDir: string, agentHooks: boolean): string[] {
   const messages: string[] = [];
 
   if (platform === 'cursor') {
@@ -316,7 +312,8 @@ function installPlatformRaw(platform: string, projectDir: string): string[] {
     }
   }
 
-  switch (cfg.settingsHook) {
+  // Pi's native tools remain available when automatic refresh is disabled.
+  switch (agentHooks || platform === 'pi' ? cfg.settingsHook : 'none') {
     case 'claude':
       if (injectClaudeHook(projectDir)) {
         messages.push('Claude PreToolUse hook -> .claude/settings.json');
@@ -339,7 +336,7 @@ function installPlatformRaw(platform: string, projectDir: string): string[] {
       }
       break;
     case 'pi':
-      if (injectPiExtension(projectDir)) {
+      if (injectPiExtension(projectDir, agentHooks)) {
         messages.push('Pi extension -> .pi/extensions/astria.mjs');
       } else {
         messages.push('Pi extension: already installed');

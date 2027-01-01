@@ -28,7 +28,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
     mcp: 'claude',
   },
   codex: {
-    skillFile: 'skill-codex.md',
+    skillFile: 'skill.md',
     skillDst: path.join('.agents', 'skills', 'astria', 'SKILL.md'),
     claudeMd: false,
     agentsMd: true,
@@ -37,7 +37,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
     mcp: 'codex',
   },
   gemini: {
-    skillFile: 'skill-gemini.md',
+    skillFile: 'skill.md',
     skillDst: path.join('.gemini', 'skills', 'astria', 'SKILL.md'),
     claudeMd: false,
     agentsMd: false,
@@ -46,7 +46,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
     mcp: 'gemini',
   },
   opencode: {
-    skillFile: 'skill-opencode.md',
+    skillFile: 'skill.md',
     skillDst: path.join('.config', 'opencode', 'skills', 'astria', 'SKILL.md'),
     claudeMd: false,
     agentsMd: true,
@@ -73,7 +73,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
     mcp: 'kiro',
   },
   aider: {
-    skillFile: 'skill-aider.md',
+    skillFile: 'skill.md',
     skillDst: path.join('.aider', 'skills', 'astria', 'SKILL.md'),
     claudeMd: false,
     agentsMd: true,
@@ -81,7 +81,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
     settingsHook: 'none',
   },
   copilot: {
-    skillFile: 'skill-copilot.md',
+    skillFile: 'skill.md',
     // Repo-scoped: the Copilot coding agent reads .github/skills/ from the
     // repository it works on (docs.github.com "Copilot coding agent skills"),
     // not from the user's home directory. 1.0.9/1.0.10 installs wrote this
@@ -103,7 +103,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
     // users get MCP via the separate vscode platform).
   },
   trae: {
-    skillFile: 'skill-trae.md',
+    skillFile: 'skill.md',
     skillDst: path.join('.trae', 'skills', 'astria', 'SKILL.md'),
     claudeMd: false,
     agentsMd: true,
@@ -112,9 +112,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
     mcp: 'trae',
   },
   zcode: {
-    // skill-codex.md is CLI-oriented, which is what ZCode sessions use
-    // unless the astria MCP server is registered by the mcp flag below.
-    skillFile: 'skill-codex.md',
+    skillFile: 'skill.md',
     skillDst: path.join('.zcode', 'skills', 'astria', 'SKILL.md'),
     claudeMd: false,
     agentsMd: true,
@@ -145,7 +143,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
   },
   // Cline workspace rules (~/.clinerules) — CLI-oriented skill, same as codex.
   cline: {
-    skillFile: 'skill-codex.md',
+    skillFile: 'skill.md',
     skillDst: path.join('.clinerules', 'astria.md'),
     claudeMd: false,
     agentsMd: true,
@@ -154,7 +152,7 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
   },
   // Roo Code global rules directory.
   roo: {
-    skillFile: 'skill-codex.md',
+    skillFile: 'skill.md',
     skillDst: path.join('.roo', 'rules', 'astria.md'),
     claudeMd: false,
     agentsMd: true,
@@ -185,3 +183,8 @@ export const PLATFORMS: Record<string, PlatformConfig> = {
 };
 
 export const PLATFORM_NAMES = Object.keys(PLATFORMS);
+
+export function supportsUserScope(platform: string): boolean {
+  const cfg = PLATFORMS[platform];
+  return platform === 'pi' || (!!cfg?.skillFile && cfg.skillScope !== 'project');
+}

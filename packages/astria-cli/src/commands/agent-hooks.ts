@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { isAbsolute, join, resolve } from 'path';
-import { graphStats, graphFreshness, repoMap } from '../native';
+import { graphStats, graphFreshness } from '../native';
 
 export interface AgentHookInput {
   session_id?: string;
@@ -10,7 +10,6 @@ export interface AgentHookInput {
 }
 
 const DEDUPE_MS = 60_000;
-const SESSION_MAP_BUDGET = 400;
 
 function readHookInput(): AgentHookInput {
   if (process.stdin.isTTY) return {};
@@ -83,8 +82,7 @@ export function buildSessionContext(root: string, input: AgentHookInput, now = D
     'Use query_graph for architecture and affected before changing a shared symbol.',
     'Verify important claims against source. Use astria risk for a Git diff.',
   ].join(' ');
-  const map = repoMap(root, SESSION_MAP_BUDGET).text.trim();
-  return `${header}\n${freshness.versionWarning ? freshness.versionWarning + '\n' : ''}${guidance}\n\n${map}`;
+  return `${header}\n${freshness.versionWarning ? freshness.versionWarning + '\n' : ''}${guidance}`;
 }
 
 export function sessionStartHook(): void {

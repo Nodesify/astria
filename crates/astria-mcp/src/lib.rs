@@ -11,21 +11,43 @@ use serde_json::{json, Value};
 use astria_core::Result;
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 pub const SERVER_NAME: &str = "astria";
-pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub mod context;
+pub mod impact;
+
+/// The distributed app has one version across CLI, server and platforms.
+pub static SERVER_VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    serde_json::from_str::<Value>(include_str!("../../../packages/astria-cli/package.json"))
+        .expect("CLI manifest")["version"]
+        .as_str()
+        .expect("CLI version")
+        .to_owned()
+});
 /// Default output token budget for query_graph and repo_map. One value shared
 /// by the MCP schema, the MCP handler fallbacks, and the CLI defaults
 /// (packages/astria-cli/src/defaults.ts must match).
-pub const DEFAULT_QUERY_BUDGET: u64 = 2000;
+pub const DEFAULT_QUERY_BUDGET: u64 = 700;
 
 mod freshness;
+pub fn source_header(value: &astria_detect::freshness::GraphFreshness) -> String {
+    freshness::warning(value).unwrap_or_else(|| "# source freshness: fresh (checked now)\n".into())
+}
 mod http;
 mod query_schema;
 mod usage;
 pub use http::{serve_http, HttpServerConfig};
 
+static TOOL_DEFINITIONS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(tools);
+static QUERY_FEATURES: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    let props = &TOOL_DEFINITIONS[0]["inputSchema"]["properties"];
+    ["context", "view", "seen", "structured"]
+        .into_iter()
+        .filter(|key| props.get(key).is_some())
+        .collect()
+});
+
 fn tools() -> Value {
     let mut definitions = json!([
-        {"name": "query_graph", "description": "Answer code-locating questions (where/how/what-breaks) with a ranked subgraph: NODE records carry id + src=file:line anchors, EDGE records carry provenance (EXTRACTED/RESOLVED/INFERRED). Prefer over grep for architecture and cross-module questions. An explicit \"No confident match\" means the question's vocabulary is absent from the graph — rephrase toward symbol names or file paths. The header discloses graph age and any files changed since the build.",
+        {"name": "query_graph", "description": "Use context=true with a symbol for its definition, callers and tests. Ask code questions, trace paths or review changes. Use view=source for verified lines.",
          "inputSchema": {"type": "object", "properties": {
             "question": {"type": "string"},
             "mode": {"type": "string", "enum": ["bfs", "dfs"], "default": "bfs"},
@@ -71,7 +93,24 @@ fn tools() -> Value {
     ]);
     definitions[0]["outputSchema"] = query_schema::output_schema();
     for tool in definitions.as_array_mut().unwrap() {
+        let kind = tool["name"].as_str().unwrap().to_owned();
         let schema = &mut tool["inputSchema"];
+        let props = &mut schema["properties"];
+        props["budget"] = json!({"type":"integer","default":DEFAULT_QUERY_BUDGET});
+        if kind != "repo_map" {
+            props["cursor"] = json!({"type":"integer","default":0,"description":"Next page offset from nextCursor."});
+        }
+        if matches!(kind.as_str(), "affected" | "query_graph") {
+            props["structured"] =
+                json!({"type":"boolean","description":"Include full page records and node IDs."});
+        }
+        if kind == "query_graph" {
+            props["depth"] = json!({"type":"integer","description":"Default 1 for calls, 0 for definitions, 2 for search and impact."});
+            props["view"] = json!({"type":"string","enum":["compact","signature","source"]});
+            props["context"] = json!({"type":"boolean","description":"Group edit evidence for one symbol in a shared budget. Defaults to source view."});
+            props["seen"] = json!({"type":"array","items":{"type":"string","maxLength":80},"maxItems":128,
+                    "description":"Previous snippetRefs. Stdio remembers the last 128 on this connection. Pass [] to show source again. HTTP clients supply their own list."});
+        }
         schema["additionalProperties"] = json!(false);
         if let Some(properties) = schema["properties"].as_object_mut() {
             for (key, value) in properties {
@@ -119,7 +158,7 @@ fn bool_arg(args: &Value, key: &str) -> Option<bool> {
 }
 
 fn validate_arguments(name: &str, args: &Value) -> std::result::Result<(), String> {
-    let definitions = tools();
+    let definitions = &*TOOL_DEFINITIONS;
     let definition = definitions
         .as_array()
         .unwrap()
@@ -153,12 +192,13 @@ fn validate_arguments(name: &str, args: &Value) -> std::result::Result<(), Strin
             Some("array") => {
                 let item_type = property["items"]["type"].as_str().unwrap_or("string");
                 let max_items = property["maxItems"].as_u64().unwrap_or(16) as usize;
+                let max_len = property["items"]["maxLength"].as_u64().unwrap_or(16384) as usize;
                 value.as_array().is_some_and(|items| {
                     items.len() <= max_items
                         && items.iter().all(|item| match item_type {
-                            "string" => item
-                                .as_str()
-                                .is_some_and(|text| !text.trim().is_empty() && text.len() <= 16384),
+                            "string" => item.as_str().is_some_and(|text| {
+                                !text.trim().is_empty() && text.len() <= max_len
+                            }),
                             _ => false,
                         })
                 })
@@ -202,86 +242,105 @@ fn community_label_map(db: &Connection) -> std::collections::HashMap<i64, String
         .unwrap_or_default()
 }
 
+fn query_result(mut response: astria_query::QueryResponse, structured: bool) -> Value {
+    let mut result = text_result(std::mem::take(&mut response.text));
+    let fields = if structured {
+        let mut full = json!(response);
+        full.as_object_mut().unwrap().remove("text");
+        full
+    } else {
+        let mut compact = json!({
+            "route": response.route, "nodeCount": response.node_count, "edgeCount": response.edge_count,
+            "graphGeneration": response.graph_generation, "nextCursor": response.next_cursor,
+            "renderedTokens": response.rendered_tokens, "freshness": response.freshness,
+            "elapsedMilliseconds": response.elapsed_milliseconds,
+            "rankingMilliseconds": response.ranking_milliseconds,
+            "renderMilliseconds": response.render_milliseconds
+        });
+        if !response.snippet_refs.is_empty() {
+            compact["snippetRefs"] = json!(response.snippet_refs);
+        }
+        if response.suppressed_lines > 0 {
+            compact["suppressedLines"] = json!(response.suppressed_lines);
+        }
+        if !response.unresolved_seeds.is_empty() {
+            compact["unresolvedCount"] = json!(response.unresolved_seeds.len());
+        }
+        if !response.ambiguous_seeds.is_empty() {
+            compact["ambiguousCount"] = json!(response.ambiguous_seeds.len());
+        }
+        compact
+    };
+    result["structuredContent"] = fields;
+    result
+}
+
 fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value {
     if let Err(error) = validate_arguments(name, args) {
         return error_result(error);
     }
+    let budget = args["budget"].as_u64().unwrap_or(DEFAULT_QUERY_BUDGET) as i64;
+    let cursor = args["cursor"].as_u64().unwrap_or(0) as usize;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match name {
         "query_graph" => {
             let question = str_arg(args, "question").unwrap_or_default();
             let mode = str_arg(args, "mode").unwrap_or_else(|| "bfs".into());
-            let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(2) as u32;
-            let budget = args
-                .get("budget")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(DEFAULT_QUERY_BUDGET) as usize;
-            let directed = bool_arg(args, "directed").unwrap_or(false);
-            let detail = str_arg(args, "detail");
-            let cursor = args.get("cursor").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-            let seeds: Vec<String> = args
-                .get("seeds")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|i| i.as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let started = std::time::Instant::now();
-            astria_query::query_graph_with_metadata(
-                db,
-                db_path,
-                &question,
-                &mode,
-                depth as usize,
-                budget as i64,
-                directed,
-                min_strength_for(&detail),
+            let list = |key: &str| {
+                args[key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            };
+            let seeds = list("seeds");
+            let seen = list("seen");
+            let request = context::Request {
+                question: &question,
+                operation: (args["context"] == true).then_some(context::SymbolOperation::Context),
+                mode: &mode,
+                depth: args["depth"].as_u64().map(|n| n as usize),
+                directed: bool_arg(args, "directed").unwrap_or(false),
+                high: args["detail"] == "high",
+                budget,
                 cursor,
-                min_strength_for(&detail) >= 0.9,
-                &seeds,
-            )
-            .map(|response| {
-                if let Some(value) = &response.freshness {
-                    freshness::remember(db_path, started, value);
-                }
-                json!({
-                    "content": [{"type": "text", "text": response.text}],
-                    "structuredContent": response, "isError": false
-                })
-            })
+                seeds: &seeds,
+                view: astria_query::View::parse(
+                    args["view"]
+                        .as_str()
+                        .or_else(|| (args["context"] == true).then_some("source")),
+                )?,
+                seen: &seen,
+            };
+            let started = std::time::Instant::now();
+            let response = context::query(db, db_path, &request)?;
+            if let Some(value) = &response.freshness {
+                freshness::remember(db_path, started, value);
+            }
+            Ok(query_result(response, args["structured"] == true))
         }
         "repo_map" => {
-            let budget = args
-                .get("budget")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(DEFAULT_QUERY_BUDGET) as i64;
-            let detail = str_arg(args, "detail");
             let _snapshot = db
                 .is_autocommit()
                 .then(|| db.unchecked_transaction())
                 .transpose()?;
-            astria_query::repo_map(db, db_path, budget, min_strength_for(&detail)).map(
-                |(text, files)| {
-                    // repo_map is the first call in a session, so it is where
-                    // an agent should learn that the working tree moved on.
-                    let freshness = freshness::for_db(db, db_path);
-                    let mut out = String::new();
-                    if let Some(value) = &freshness {
-                        out.push_str(&value.header());
-                    }
-                    out.push_str(&text);
-                    out.push_str(&format!("\n\n({files} files shown)"));
-                    let mut result = json!({
-                        "content": [{"type": "text", "text": out}],
-                        "isError": false
-                    });
-                    if let Some(value) = freshness {
-                        result["structuredContent"] = json!({"freshness": value.json()});
-                    }
-                    result
-                },
-            )
+            let check = freshness::for_db(db, db_path);
+            let header = check.as_ref().map(|v| v.header()).unwrap_or_default();
+            let (out, files) = astria_query::repo_map_with_header(
+                db,
+                db_path,
+                budget,
+                min_strength_for(&str_arg(args, "detail")),
+                &header,
+            )?;
+            let tokens = astria_query::count_response_tokens(&out);
+            let mut result = text_result(out);
+            result["structuredContent"] = json!({
+                "filesShown": files, "renderedTokens": tokens,
+                "freshness": check.map(|v| v.json())
+            });
+            Ok(result)
         }
         "explain" => {
             let node = str_arg(args, "node").unwrap_or_default();
@@ -372,82 +431,58 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
             })
         }
         "affected" => {
-            let node = str_arg(args, "node").unwrap_or_default();
-            let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(2) as u32;
-            let relation = str_arg(args, "relation");
             let _snapshot = db
                 .is_autocommit()
                 .then(|| db.unchecked_transaction())
                 .transpose()?;
-            astria_analyze::affected::affected(db, &node, depth, relation.as_deref()).map(|r| {
-                // Stored paths are absolute; show them relative to the
-                // project root so lines stay short.
-                let root = std::path::Path::new(db_path)
-                    .parent()
-                    .and_then(|p| p.parent())
-                    .map(|p| p.to_string_lossy().replace('\\', "/"));
-                let rel = |path: &str| -> String {
-                    match &root {
-                        Some(r) => astria_paths::relative_display(path, r),
-                        None => path.to_string(),
-                    }
-                };
-                let check = freshness::for_db(db, db_path);
-                let mut out = check.as_ref().map(|v| v.header()).unwrap_or_else(||
-                    "# source freshness: unknown (no local source check). Verify the current source.\n".into());
-                let scope = format!("within depth {depth} via {}", relation.as_deref().unwrap_or("all impact relations"));
-                let seed_file = rel(&r.seed_file);
-                let line = r.seed_line.map(|n| format!(":{n}")).unwrap_or_default();
-                let location = if seed_file.is_empty() { String::new() } else { format!(" at {seed_file}{line}") };
-                out.push_str(&format!("Target: {}{location} [{}]\n", r.seed_label, r.seed));
-                if !r.seed_defined {
-                    out.push_str("No source definition found. This target is a reference only.\n");
-                }
-                if r.total == 0 {
-                    out.push_str(&format!("No indexed references found for \"{}\" {scope}. Runtime dependencies may be missing.\n", r.seed_label));
-                } else {
-                    out.push_str(&format!("Blast radius of {} ({}, {} hits {scope}):\n", r.seed_label, r.seed, r.total));
-                }
-                if r.hits.iter().any(|h| h.provenance == "INFERRED") {
-                    out.push_str("(INFERRED marks a possible connection. Verify the caller and dispatch path in source.)\n");
-                }
-                let mut last_depth = 0;
-                for h in &r.hits {
-                    if h.depth != last_depth {
-                        last_depth = h.depth;
-                        out.push_str(&format!("\ndepth {}:\n", h.depth));
-                    }
-                    let provenance = if h.provenance == "EXTRACTED" {
-                        String::new()
-                    } else {
-                        format!(" {}", h.provenance)
-                    };
-                    out.push_str(&format!(
-                        "  {} [id={}] ({}{}) via {}\n",
-                        h.label,
-                        h.id,
-                        h.relation,
-                        provenance,
-                        if h.via_lines.is_empty() {
-                            rel(&h.via_file)
-                        } else {
-                            let file = rel(&h.via_file);
-                            h.via_lines.iter().map(|line| format!("{file}:{line}")).collect::<Vec<_>>().join(", ")
-                        }
-                    ));
-                }
-                let mut result = text_result(out);
-                result["structuredContent"] = json!({
-                    "seed": r.seed, "seedLabel": r.seed_label, "seedFile": seed_file, "seedLine": r.seed_line, "seedDefined": r.seed_defined, "total": r.total,
-                    "depth": depth, "relation": relation,
-                    "freshness": check.map(|v| v.json()).unwrap_or_else(|| json!({"status": "unknown", "checkMode": "unavailable"})),
-                    "hits": r.hits.iter().map(|h| json!({
-                        "id": h.id, "label": h.label, "depth": h.depth, "relation": h.relation,
-                        "provenance": h.provenance, "viaFile": rel(&h.via_file), "viaLines": h.via_lines
-                    })).collect::<Vec<_>>()
-                });
-                result
-            })
+            let check = freshness::for_db(db, db_path);
+            let header = check
+                .as_ref()
+                .map(|v| v.header())
+                .unwrap_or_else(|| "# source freshness: unknown\n".into());
+            let root = std::path::Path::new(db_path)
+                .parent()
+                .and_then(|p| p.parent())
+                .map(astria_paths::normalize);
+            let scope = impact::Scope {
+                tests_only: false,
+                context_view: None,
+                depth: args["depth"].as_u64().unwrap_or(2) as u32,
+                relation: args["relation"].as_str(),
+                outgoing: false,
+                high: false,
+            };
+            let node = args["node"].as_str().unwrap_or_default();
+            let page = impact::page(db, root.as_deref(), node, scope, budget, cursor, &header)?;
+            let r = page.result;
+            let mut result = text_result(page.text);
+            let mut fields = json!({
+                "seed": r.seed, "seedLabel": r.seed_label, "seedFile": r.seed_file,
+                "seedLine": r.seed_line, "seedDefined": r.seed_defined,
+                "total": r.total, "depth": scope.depth, "relation": scope.relation,
+                "nextCursor": page.next_cursor, "renderedTokens": page.rendered_tokens,
+                "rankingMilliseconds": page.ranking_milliseconds, "renderMilliseconds": page.render_milliseconds,
+                "freshness": check.map(|v| v.json()).unwrap_or_else(|| {
+                    json!({"status": "unknown", "checkMode": "unavailable"})
+                })
+            });
+            if args["structured"] == true {
+                fields["hits"] = Value::Array(
+                    r.hits
+                        .iter()
+                        .map(|h| {
+                            json!({
+                                "id": h.id, "label": h.label, "depth": h.depth,
+                                "relation": h.relation, "provenance": h.provenance,
+                                "path": h.path, "pathEvidence": h.path_evidence,
+                                "viaFile": h.via_file, "viaLines": h.via_lines
+                            })
+                        })
+                        .collect(),
+                );
+            }
+            result["structuredContent"] = fields;
+            Ok(result)
         }
         "god_nodes" => astria_analyze::analyze(db).map(|a| {
             let community_labels = community_label_map(db);
@@ -575,7 +610,7 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 }
             };
             Ok(text_result(format!(
-                "nodes: {nodes}, edges: {edges}, communities: {communities}, files tracked: {files}{modularity_txt}{embed_txt}{extraction_txt}"
+                "nodes: {nodes}, edges: {edges}, communities: {communities}, files tracked: {files}{modularity_txt}{embed_txt}{extraction_txt}\nMCP {} · rules {} · query features {}", SERVER_VERSION.as_str(), astria_core::EXTRACTION_HASH_VERSION, QUERY_FEATURES.join(", ")
             )))
         }
         "health" => astria_analyze::health::health(db).map(|report| {
@@ -591,7 +626,23 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
     }));
 
     match result {
-        Ok(Ok(value)) => value,
+        Ok(Ok(mut value)) => {
+            if !matches!(name, "query_graph" | "repo_map" | "affected") && value["isError"] != true
+            {
+                let raw = value["content"][0]["text"].as_str().unwrap_or_default();
+                let lines: Vec<_> = raw.split_inclusive('\n').collect();
+                match astria_query::budgeted_page("", lines.len(), cursor, budget, |i| {
+                    lines[i].to_owned()
+                }) {
+                    Ok((text, next)) => {
+                        value["structuredContent"] = json!({"renderedTokens":astria_query::count_response_tokens(&text),"nextCursor":next});
+                        value["content"][0]["text"] = json!(text);
+                    }
+                    Err(e) => return error_result(e.to_string()),
+                }
+            }
+            value
+        }
         Ok(Err(e)) => error_result(e.to_string()),
         Err(_) => error_result("internal error while executing tool".into()),
     }
@@ -609,11 +660,11 @@ pub(crate) fn handle_message(db: &Connection, db_path: &str, msg: &Value) -> Opt
         "initialize" => json!({
             "protocolVersion": params.get("protocolVersion").and_then(|v| v.as_str()).unwrap_or(PROTOCOL_VERSION),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            "instructions": "This server exposes a prebuilt knowledge graph of a codebase. Prefer these tools over grepping or browsing files: call repo_map first to orient, query_graph for natural-language questions about architecture or behavior, explain or get_neighbors for a specific symbol, shortest_path to trace how two things connect, and affected before changing a node to see the blast radius. If graph_stats reports 0 nodes, the graph has not been built yet — tell the user to run `astria setup` (or `astria run <path>`). After code edits, `astria update <path>` refreshes the graph; `astria setup` installs the agent and git hooks that make that automatic."
+            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION.as_str(),"extractionRules":astria_core::EXTRACTION_HASH_VERSION,"origin":"@nodesify/astria","queryFeatures":*QUERY_FEATURES},
+            "instructions": "Use query_graph with context=true for editing one symbol, affected before changing shared symbols, and repo_map for broad orientation. Start compact, expand with view=signature or source. Stdio remembers snippets, HTTP clients pass snippetRefs in seen. Verify freshness and evidence. If a local project has no index, run astria setup --cli-only. Align CLI, MCP and hook versions before rebuilding."
         }),
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools()}),
+        "tools/list" => json!({"tools": *TOOL_DEFINITIONS}),
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -655,6 +706,9 @@ fn serve_loop<R: std::io::BufRead, W: std::io::Write>(
     writer: &mut W,
 ) -> Result<()> {
     let mut line = String::new();
+    // Stdio is a single client connection. HTTP can serve multiple clients and
+    // uses explicit seen lists only. Every reused handle requires verified file bytes.
+    let mut seen = std::collections::VecDeque::<String>::new();
     loop {
         line.clear();
         let bytes = reader.read_line(&mut line)?;
@@ -665,11 +719,36 @@ fn serve_loop<R: std::io::BufRead, W: std::io::Write>(
         if trimmed.is_empty() {
             continue;
         }
-        let msg: Value = match serde_json::from_str(trimmed) {
+        let mut msg: Value = match serde_json::from_str(trimmed) {
             Ok(v) => v,
             Err(_) => continue, // skip malformed lines
         };
+        if msg["method"] == "initialize" {
+            seen.clear();
+        }
+        let source = msg["method"] == "tools/call"
+            && msg["params"]["name"] == "query_graph"
+            && (msg["params"]["arguments"]["view"] == "source"
+                || (msg["params"]["arguments"]["view"].is_null()
+                    && msg["params"]["arguments"]["context"] == true));
+        if source && !seen.is_empty() && msg["params"]["arguments"].get("seen").is_none() {
+            msg["params"]["arguments"]["seen"] = json!(seen);
+        }
         if let Some(response) = handle_message(db, db_path, &msg) {
+            if source {
+                if let Some(refs) =
+                    response["result"]["structuredContent"]["snippetRefs"].as_array()
+                {
+                    for handle in refs.iter().filter_map(Value::as_str) {
+                        if !seen.iter().any(|s| s == handle) {
+                            seen.push_back(handle.to_owned());
+                            if seen.len() > 128 {
+                                seen.pop_front();
+                            }
+                        }
+                    }
+                }
+            }
             let mut out = serde_json::to_string(&response)?;
             out.push('\n');
             writer.write_all(out.as_bytes())?;
@@ -803,7 +882,7 @@ mod tests {
             &db,
             ":memory:",
             "query_graph",
-            &json!({"question": "anything", "seeds": ["missing_node"]}),
+            &json!({"question": "anything", "seeds": ["missing_node"], "structured": true}),
         );
         assert_eq!(result["isError"], false);
         let unresolved = result["structuredContent"]["unresolvedSeeds"]

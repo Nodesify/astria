@@ -6,6 +6,7 @@ use serde::Serialize;
 pub struct QueryNode {
     /// Retrieval evidence, not a calibrated confidence or runtime guarantee.
     pub retrieval_reason: String,
+    pub match_line: Option<i64>,
     pub id: String,
     pub label: String,
     pub file_type: String,
@@ -60,6 +61,11 @@ pub struct QueryResponse {
     pub freshness: Option<astria_detect::freshness::GraphFreshness>,
     /// The budget applies to rendered text; JSON transport overhead is separate.
     pub rendered_tokens: usize,
+    pub route: String,
+    pub snippet_refs: Vec<String>,
+    pub suppressed_lines: usize,
+    pub ranking_milliseconds: u64,
+    pub render_milliseconds: u64,
     pub elapsed_milliseconds: u64,
     pub snapshot_estimated_bytes: usize,
     /// Explicitly supplied seeds that resolved to no node (id, label, or

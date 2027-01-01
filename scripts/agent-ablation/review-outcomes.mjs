@@ -49,6 +49,9 @@ for (const { repo, task, setup, search, astria } of pairs.values()) {
   comparisons.push({
     repo, task, setup, searchMs: search.elapsedMs, astriaMs: astria.elapsedMs, differenceMs,
     savedPercent: search.elapsedMs > 0 ? -100 * differenceMs / search.elapsedMs : null,
+    inputTokenSavingsPercent: search.missedConsumers === 0 && astria.missedConsumers === 0 &&
+      search.falsePositives === 0 && astria.falsePositives === 0 && search.tokens > 0
+      ? 100 * (1 - astria.tokens / search.tokens) : null,
     missedDifference: astria.missedConsumers - search.missedConsumers,
     falsePositiveDifference: astria.falsePositives - search.falsePositives,
     confirmedFinds: astria.confirmedFinds,
@@ -57,10 +60,14 @@ for (const { repo, task, setup, search, astria } of pairs.values()) {
 
 function summarize(rows) {
   const savings = rows.map(row => row.savedPercent).filter(n => n !== null).sort((a, b) => a - b);
+  const tokenSavings = rows.map(row => row.inputTokenSavingsPercent).filter(n => n !== null).sort((a, b) => a - b);
   const n = savings.length;
+  const k = tokenSavings.length;
   const middle = Math.floor(n / 2);
   return {
     pairs: rows.length, timedPairs: n,
+    correctTokenPairs: k,
+    medianInputTokenSavingsPercent: !k ? null : k % 2 ? tokenSavings[k >> 1] : (tokenSavings[k / 2 - 1] + tokenSavings[k / 2]) / 2,
     medianSavedPercent: !n ? null : n % 2 ? savings[middle] : (savings[middle - 1] + savings[middle]) / 2,
     pairsWithConfirmedFinds: rows.filter(row => row.confirmedFinds.length > 0).length,
     pairsWithMoreMissesOrFalsePositives: rows.filter(row =>

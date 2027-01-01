@@ -38,11 +38,11 @@ function assert(condition: boolean, message: string) {
 // advertising the removed `astria migrate`). When the command surface
 // changes, update this list; a mismatch fails the suite in both directions.
 const expectedCommands: Set<string> = new Set([
-  'add', 'affected', 'cluster-only', 'communities',
-  'diff', 'digest', 'doctor', 'explain', 'export', 'global', 'god-nodes', 'health',
+  'add', 'affected', 'callees', 'callers', 'cluster-only', 'communities', 'context',
+  'diff', 'digest', 'doctor', 'explain', 'explore', 'export', 'global', 'god-nodes', 'health',
   'history', 'hook', 'hook-guard', 'install', 'map', 'mcp', 'merge',
   'merge-driver', 'merge-gate', 'path', 'prs', 'query',
-  'reflect', 'risk', 'run', 'save-result', 'scip', 'setup', 'status',
+  'reflect', 'risk', 'run', 'save-result', 'scip', 'setup', 'source', 'status', 'tests',
   'uninstall', 'update', 'usage', 'version', 'watch',
 ]);
 const actualCommands = new Set(program.commands.map((c: Command) => c.name()));
@@ -199,7 +199,7 @@ assert(
   `query --budget must have no commander default (project config fills it), got ${budgetDefault('query')}`,
 );
 assert(
-  DEFAULT_QUERY_BUDGET === 2000,
+  DEFAULT_QUERY_BUDGET === 700,
   `DEFAULT_QUERY_BUDGET should stay in sync with the MCP default, got ${DEFAULT_QUERY_BUDGET}`,
 );
 

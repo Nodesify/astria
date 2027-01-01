@@ -1,5 +1,6 @@
 use super::snapshot::{is_code, Sources};
 use super::{ChangedDeclaration, Consumer, CoverageIssue, EvidenceStep};
+use crate::affected::{category, evidence_weight, weaker};
 use astria_extract::{review, ExtractedNode};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::Path;
@@ -480,7 +481,7 @@ impl Graph {
                             super::Relationship::BeforeOnly
                         },
                         direct_sites: Vec::new(),
-                        is_test: node.node_type == "test" || is_test_file(&file),
+                        is_test: category(&node.node_type, &file) == "Tests",
                         owners,
                         owner_source,
                         path: chain.clone(),
@@ -508,34 +509,4 @@ impl Graph {
         }
         results
     }
-}
-
-fn weaker<'a>(left: &'a str, right: &'a str) -> &'a str {
-    if evidence_weight(left) >= evidence_weight(right) {
-        left
-    } else {
-        right
-    }
-}
-
-fn evidence_weight(value: &str) -> u8 {
-    match value {
-        "DECLARED" | "EXTRACTED" => 0,
-        "RESOLVED" => 1,
-        _ => 2,
-    }
-}
-
-fn is_test_file(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    lower
-        .split('/')
-        .any(|p| matches!(p, "test" | "tests" | "__tests__" | "spec" | "specs"))
-        || lower.contains(".test.")
-        || lower.contains(".spec.")
-        || lower.ends_with("_test.go")
-        || Path::new(&lower)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|p| p.starts_with("test_"))
 }

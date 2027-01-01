@@ -44,7 +44,7 @@ pub(crate) struct LoadedGraph {
     /// used to shorten stored absolute paths in agent-facing output.
     pub(crate) root: Option<String>,
     /// Lazy, immutable database rows. A new graph generation gets a new manifest.
-    pub(crate) manifest: astria_detect::PublishedManifest,
+    pub(crate) manifest: std::sync::Arc<astria_detect::PublishedManifest>,
     /// Immutable lexical corpus index, built once for this generation.
     pub(crate) lexical: std::sync::OnceLock<LexicalIndex>,
     estimated_bytes: std::sync::OnceLock<usize>,
@@ -178,6 +178,29 @@ fn generation_of(db: &Connection) -> Option<String> {
         |r| r.get::<_, String>(0),
     )
     .ok()
+}
+
+/// Symbol queries need the manifest without materializing the full graph.
+/// Share at most one additional generation. Each check still reads the files.
+pub fn published_manifest(db: &Connection) -> std::sync::Arc<astria_detect::PublishedManifest> {
+    use std::sync::{Arc, Mutex};
+    type Snapshot = (String, String, Arc<astria_detect::PublishedManifest>);
+    static LAST: Mutex<Option<Snapshot>> = Mutex::new(None);
+    let (Some(path), Some(generation)) = (db.path().filter(|s| !s.is_empty()), generation_of(db))
+    else {
+        return Arc::default();
+    };
+    let mut cache = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((file, key, manifest)) = cache.as_ref() {
+        if file == path && key == &generation {
+            return Arc::clone(manifest);
+        }
+    }
+    let manifest = Arc::default();
+    *cache = Some((path.into(), generation, Arc::clone(&manifest)));
+    manifest
 }
 
 pub(crate) fn load_graph(
@@ -317,7 +340,7 @@ fn load_graph_uncached(db: &Connection, db_path: &str) -> astria_core::Result<Lo
         graph,
         id_to_idx,
         root,
-        manifest: astria_detect::PublishedManifest::default(),
+        manifest: published_manifest(db),
         lexical: std::sync::OnceLock::new(),
         estimated_bytes: std::sync::OnceLock::new(),
     })

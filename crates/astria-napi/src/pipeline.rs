@@ -805,6 +805,15 @@ pub fn load_graph_db(root: &Path) -> astria_core::Result<Connection> {
     db::open_db(&p)
 }
 
+/// Planning and diagnostics must never run schema migrations or create a graph.
+pub fn inspect_graph_db(root: &Path) -> rusqlite::Result<Connection> {
+    apply_language_overrides(root);
+    Connection::open_with_flags(
+        root.join(".astria").join("db.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+}
+
 /// Open a graph database from either a repo root (`<root>/.astria/db.sqlite`)
 /// or a direct path to a `.sqlite` file — lets `query`/`explain`/`path` run
 /// against the cross-repo global store via `--graph <path>`. Returns the

@@ -1,6 +1,6 @@
 {
   "name": "@nodesify/astria",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
   "mcpName": "io.github.Nodesify/astria",
   "main": "dist/index.js",
@@ -18,6 +18,7 @@
     "!dist/*.dll"
   ],
   "scripts": {
+    "prebuild": "node ../../scripts/sync-astria-skill.mjs",
     "build": "tsc",
     "dev": "tsc --watch",
     "napi:build": "node ../../scripts/build-native.mjs",
@@ -46,7 +47,10 @@
     "url": "https://github.com/Nodesify/astria/issues"
   },
   "dependencies": {
-    "commander": "^12"
+    "@clack/prompts": "^1.9.1",
+    "clipboardy": "^5.3.2",
+    "commander": "^12",
+    "fuzzysort": "^4.1.0"
   },
   "devDependencies": {
     "tsx": "^4.23.15",
@@ -70,12 +74,12 @@
     ]
   },
   "optionalDependencies": {
-    "@nodesify/astria-win32-x64-msvc": "2.2.0",
-    "@nodesify/astria-darwin-x64": "2.2.0",
-    "@nodesify/astria-linux-x64-gnu": "2.2.0",
-    "@nodesify/astria-darwin-arm64": "2.2.0",
-    "@nodesify/astria-linux-arm64-gnu": "2.2.0",
-    "@nodesify/astria-linux-x64-musl": "2.2.0",
-    "@nodesify/astria-win32-arm64-msvc": "2.2.0"
+    "@nodesify/astria-win32-x64-msvc": "2.3.0",
+    "@nodesify/astria-darwin-x64": "2.3.0",
+    "@nodesify/astria-linux-x64-gnu": "2.3.0",
+    "@nodesify/astria-darwin-arm64": "2.3.0",
+    "@nodesify/astria-linux-arm64-gnu": "2.3.0",
+    "@nodesify/astria-linux-x64-musl": "2.3.0",
+    "@nodesify/astria-win32-arm64-msvc": "2.3.0"
   }
 }

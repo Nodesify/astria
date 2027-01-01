@@ -31,6 +31,11 @@ bench-work/
 .playwright-mcp/
 .zcode/
 .agents/
+!/.agents/
+/.agents/*
+!/.agents/plugins/
+/.agents/plugins/*
+!/.agents/plugins/marketplace.json
 .opencode/
 .mcp.json
 CLAUDE.md

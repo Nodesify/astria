@@ -1,13 +1,13 @@
 ---
 sidebar_position: 3
 title: Agent integration
-description: Connect AI coding assistants to the graph — MCP server, skill-file installers for ten platforms, git hooks, and the editor-side hook-guard.
+description: Install a Codex or Claude Code plugin, use a shared skill, or set up MCP and optional refresh hooks.
 keywords: [agents, mcp, claude, codex, cursor, hooks, hook-guard, skill files]
 ---
 
 # Agent integration
 
-The graph is most useful when your AI assistant reaches for it automatically. There are four integration surfaces, all local: the MCP server, skill-file installers, git hooks, and an editor-side guard.
+Run `astria setup --interactive` to select your assistant and preview the exact changes. Use `astria setup --cli-only` to create the local graph when a plugin already provides the skill and MCP connection.
 
 ## MCP server
 
@@ -48,7 +48,7 @@ Supported platforms: `claude`, `codex`, `gemini`, `cursor`, `copilot`, `aider`, 
 
 `install` writes the platform's skill files and injects an always-on `## astria` instruction block into `AGENTS.md` / `CLAUDE.md` — telling agents to query the graph before grepping and to run `update` after edits. The instruction block names both access paths: MCP tools when the `astria` server is connected, or the `astria` CLI from any agent. For the `claude` platform the block goes to the instructions file Claude Code already reads — an existing `CLAUDE.md`, else the existing `AGENTS.md` — because Claude Code ignores a project's `AGENTS.md` once a `CLAUDE.md` is present.
 
-Most platforms get the astria MCP server registered automatically. Project-scoped JSON configs: `zcode` (`.zcode/config.json`), `claude` (`.mcp.json` — Claude Code asks you to approve it once), `cursor` (`.cursor/mcp.json`), `gemini` (`.gemini/settings.json`), `vscode` (`.vscode/mcp.json` — native workspace MCP, what Copilot inside VS Code uses), `trae` (`.trae/mcp.json`), `windsurf` (`.windsurf/mcp.json`), `kiro` (`.kiro/settings/mcp.json` — Kiro's documented workspace-scope config), and `opencode` (`.opencode/opencode.json`; the OpenCode freshness plugin drops into the auto-discovered `.opencode/plugins/`). The Copilot coding agent has no committed MCP config file — repository-level MCP for it is JSON pasted into the repository's Settings on github.com, so `install --platform copilot` writes the skill and instructions only. `pi` installs an auto-discovered extension (`.pi/extensions/astria.mjs (project scope; user scope uses ~/.pi/agent/extensions/)`) that registers the graph as **native pi tools** (`astria_query`, `astria_map`, `astria_explain`, `astria_path`, `astria_affected`) — pi's own philosophy is registered CLI-backed tools over MCP definitions, which also costs far less context — plus graph-refresh after write/edit and an `/astria` guidance command. Users of the `pi-mcp-adapter` extension additionally get the standard `.mcp.json` tools it reads. Codex project setup uses `.codex/config.toml`; `--scope user` selects `~/.codex/config.toml`. Installation appends a managed `[mcp_servers.astria]` table in the selected scope — never touching a hand-written one. The ten tools (`repo_map`, `query_graph`, `explain`, `get_neighbors`, `shortest_path`, `affected`, `god_nodes`, `list_communities`, `graph_stats`, `health`) then appear natively in every session for that project. Setup preserves unrelated configuration. `uninstall` removes integrations in its selected scope and retains shared resources needed by other recorded platforms. See [installation lifecycle](./installation-lifecycle) for scopes, diagnostics, upgrades, backups and removal.
+Most platforms get the astria MCP server registered automatically. Project-scoped JSON configs: `zcode` (`.zcode/config.json`), `claude` (`.mcp.json` — Claude Code asks you to approve it once), `cursor` (`.cursor/mcp.json`), `gemini` (`.gemini/settings.json`), `vscode` (`.vscode/mcp.json` — native workspace MCP, what Copilot inside VS Code uses), `trae` (`.trae/mcp.json`), `windsurf` (`.windsurf/mcp.json`), `kiro` (`.kiro/settings/mcp.json` — Kiro's documented workspace-scope config), and `opencode` (`.opencode/opencode.json` with an optional query reminder in `.opencode/plugins/`). The Copilot coding agent has no committed MCP config file — repository-level MCP for it is JSON pasted into the repository's Settings on github.com, so `install --platform copilot` writes the skill and instructions only. `pi` installs an auto-discovered extension (`.pi/extensions/astria.mjs (project scope; user scope uses ~/.pi/agent/extensions/)`) that registers the graph as **native pi tools** (`astria_query`, `astria_map`, `astria_explain`, `astria_path`, `astria_affected`) — pi's own philosophy is registered CLI-backed tools over MCP definitions, which also costs far less context — plus optional graph refresh after write/edit and an `/astria` guidance command. Users of the `pi-mcp-adapter` extension additionally get the standard `.mcp.json` tools it reads. Codex project setup uses `.codex/config.toml`; `--scope user` selects `~/.codex/config.toml`. Installation appends a managed `[mcp_servers.astria]` table in the selected scope — never touching a hand-written one. The ten tools (`repo_map`, `query_graph`, `explain`, `get_neighbors`, `shortest_path`, `affected`, `god_nodes`, `list_communities`, `graph_stats`, `health`) then appear natively in every session for that project. Setup preserves unrelated configuration. `uninstall` removes integrations in its selected scope and retains shared resources needed by other recorded platforms. See [installation lifecycle](./installation-lifecycle) for scopes, diagnostics, upgrades, backups and removal.
 
 Rerun install in the same scope after upgrading to refresh managed instruction blocks. Customized standalone files are retained and require manual resolution before proceeding.
 
@@ -58,7 +58,17 @@ Rerun install in the same scope after upgrading to refresh managed instruction b
 npx skills add Nodesify/astria
 ```
 
-The repo's canonical skill - [`skills/astria/SKILL.md`](https://github.com/Nodesify/astria/blob/main/skills/astria/SKILL.md) - is indexed on [skills.sh](https://skills.sh), so any coding agent can pick it up without astria being installed. The skill is self-contained: on first use it checks for the CLI (`astria --version`); if it is missing but `.astria/` exists, it answers from the exported report and wiki as plain files; if there is no graph either, it offers the `npm install -g @nodesify/astria` install before doing any graph work - it never installs unprompted. `astria install` (below) remains the richer path for CLI users since it also wires MCP configs, hooks, and `AGENTS.md` blocks per platform.
+The [shared skill](https://github.com/Nodesify/astria/blob/main/skills/astria/SKILL.md) routes Git review, focused questions, architecture overviews and impact analysis to the appropriate command. It starts compact and requests signatures and source as needed. The standalone skill uses an available MCP server or the local CLI.
+
+## Codex plugin
+
+Install `@nodesify/astria` globally and make sure the editor can find `astria` on PATH. In your project, run `astria setup --cli-only`. Add the [repository marketplace](https://developers.openai.com/plugins/build/plugins) in Codex CLI.
+
+```bash
+codex plugin marketplace add Nodesify/astria
+```
+
+For a local checkout, pass its absolute path to `codex plugin marketplace add`. In Codex CLI, open `/plugins`, select **Astria** from **nodesify**, install it and start a new session in the indexed repository. Ask “Who calls X?” with a real symbol. The plugin bundles the shared skill and a local stdio MCP registration. Use `astria setup --platform codex` for project-managed configuration and editor hooks as an alternative.
 
 ## Claude Code plugin
 
@@ -69,7 +79,7 @@ In Claude Code, install the bundled MCP server, graph-first skill, slash command
 /plugin install astria@nodesify
 ```
 
-Prerequisite: `npm install -g @nodesify/astria`. The plugin's MCP server and hooks run the installed `astria`, so the CLI must be on `PATH`. Then run `astria setup` once per project — it builds the graph and installs the project hooks; the plugin supplies the MCP registration, skill, `/astria` commands, subagent and the same SessionStart/PreToolUse/PostToolUse hooks (deduped against `settings.json`). See the repository's [plugin manifest](https://github.com/Nodesify/astria/blob/main/.claude-plugin/plugin.json) and [MCP Registry metadata](https://github.com/Nodesify/astria/blob/main/server.json).
+Install the CLI with `npm install -g @nodesify/astria` and run `astria setup --cli-only` in your project. The plugin supplies MCP, the skill, review commands, the architect agent and editor hooks. Use `astria hook install` for Git refreshes. See the [Claude plugin manifest](https://github.com/Nodesify/astria/blob/main/.claude-plugin/plugin.json).
 
 ## Docker and HTTP MCP
 
@@ -100,7 +110,7 @@ Installs post-commit, post-checkout, and post-merge hooks. Relevant changes run 
 
 Each hook runs the CLI that installed it — the absolute path recorded by `astria hook install` — so nothing is looked up in the repository or on `PATH` when you commit. If that CLI later moves or is removed, the hook says so at the next commit; `astria hook install` re-links it, and `astria hook status` and `astria doctor` report it.
 
-The automations `astria install` writes follow the same rule. The Claude Code hooks use `astria` from `PATH`; they never run a `packages/astria-cli/dist/index.js` found in the repository being edited, nor ask `npx` to resolve one there. Three events are managed: `SessionStart` injects a budgeted repo map plus graph-first guidance, `PreToolUse` runs the grep/read guard, and `PostToolUse` refreshes the graph after edits (debounced and detached). Every managed entry carries `--managed`, so uninstall removes only what Astria wrote and a user's own `astria hook-guard …` command survives. The Claude plugin ships the same hooks in `hooks/hooks.json`; when plugin hooks and settings hooks both fire, the CLI hook commands dedupe by session/source and a shared debounce stamp. The Pi extension passes every tool argument as an array, so a question is data and is never parsed as a shell command. A Claude hook or Pi extension written before 1.7.1 is replaced the next time you run `astria install`.
+The automations `astria install` writes follow the same rule. The Claude Code hooks use `astria` from `PATH`; they never run a `packages/astria-cli/dist/index.js` found in the repository being edited, nor ask `npx` to resolve one there. Three events are managed: `SessionStart` reports freshness and brief tool guidance, `PreToolUse` runs the grep/read guard, and `PostToolUse` refreshes the graph after edits (debounced and detached). Every managed entry carries `--managed`, so uninstall removes only what Astria wrote and a user's own `astria hook-guard …` command survives. The Claude plugin ships the same hooks in `hooks/hooks.json`; when plugin hooks and settings hooks both fire, the CLI hook commands dedupe by session/source and a shared debounce stamp. The Pi extension passes every tool argument as an array, so a question is data and is never parsed as a shell command. A Claude hook or Pi extension written before 1.7.1 is replaced the next time you run `astria install`.
 
 Who should install them: anyone whose AI assistant queries this repo's graph — that's the workflow where staleness silently produces wrong answers. Casual CLI users can skip them without losing anything; `status` still flags a stale graph, and a deliberate `astria update .` refreshes on demand. Hooks are per-machine and per-checkout (only runs on machines where you ran `astria hook install`), and `uninstall` removes them cleanly.
 
@@ -120,8 +130,8 @@ Strict mode (opt-in, via `--strict` or `ASTRIA_HOOK_STRICT=1`) additionally deni
 
 ## The intended loop
 
-1. `astria setup` once per repo — it detects installed agents, installs their integrations, builds the graph and proves a query works. `astria install` remains available when you want integration changes only.
-2. Agents `query`/`explain`/`affected` instead of grepping (see [MCP tools reference](../reference/mcp-tools)); `SessionStart` puts the graph and that guidance in front of them.
+1. Use `astria setup --interactive` to select integrations, or `astria setup --cli-only` with a plugin.
+2. For one symbol, request `query_graph` with `context: true` and a 500-token budget or use `astria context <symbol> --budget 500`. Check `affected` before editing a shared symbol. See [MCP tools](../reference/mcp-tools).
 3. Git hooks, the `PostToolUse` hook (or `watch`) keep the graph fresh after edits.
 4. Repeated queries compound into `learned` edges — see [Memory and learning](./memory-and-learning).
-5. `astria usage` summarizes local MCP calls, client-supplied triggers and timing. It lists calls without a current freshness check separately. It records no question text.
+5. `astria usage` groups local MCP calls, indexed CLI queries and Explorer queries. It reports rendered tokens, repeated lines skipped and freshness where available.
