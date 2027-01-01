@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "Astria for local code review and change impact analysis",
-    "version": "2.2.0"
+    "version": "2.3.0"
   },
   "plugins": [
     {
       "name": "astria",
       "source": "./",
       "description": "Find callers, related tests and verified code excerpts with a local token budget. Requires the astria CLI on PATH.",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "author": {
         "name": "Nodesify"
       },
