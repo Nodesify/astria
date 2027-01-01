@@ -789,7 +789,7 @@ function testLegacyMigration() {
     matcher: 'Bash',
     hooks: [{
       type: 'command',
-      command: `node -e "... '.graphify/graph.json' ... 'nodesify-graphify: Knowledge graph available ...'"`,
+      command: `node -e "const fs=require('fs');const p='.graphify/graph.json';if(!fs.existsSync(p)){process.exit(0)}const msg='nodesify-graphify: Knowledge graph available. Use nodesify-graphify query for architecture questions. Read .graphify/graph_report.md first.';process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',additionalContext:msg}}))"`,
     }],
   };
   fs.writeFileSync(
@@ -811,7 +811,7 @@ function testLegacyMigration() {
     matcher: 'read_file|list_directory',
     hooks: [{
       type: 'command',
-      command: `node -e "... '.graphify/graph.json' ... 'nodesify-graphify: Knowledge graph available ...'"`,
+      command: `node -e "const fs=require('fs');const p='.graphify/graph.json';var r={decision:'allow'};if(fs.existsSync(p)){r.additionalContext='nodesify-graphify: Knowledge graph available. Use nodesify-graphify query for architecture questions. Read .graphify/graph_report.md first.'}process.stdout.write(JSON.stringify(r))"`,
     }],
   };
   fs.writeFileSync(
