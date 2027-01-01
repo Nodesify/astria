@@ -236,12 +236,16 @@ export interface AffectedHitJs {
   depth: number;
   relation: string;
   provenance: string;
+  pathEvidence: string;
+  path: Array<{ from: string; to: string; file: string; line?: number | null; relation: string; evidence: string }>;
   viaFile: string;
   viaLines: number[];
 }
 
 export interface AffectedResultJs {
   text: string;
+  rankingMilliseconds: number;
+  renderMilliseconds: number;
   renderedTokens: number;
   nextCursor: number | null;
   seed: string;
@@ -426,9 +430,17 @@ export function updatePipeline(
 export function embeddingsSupported(): boolean;
 export function graphStats(root: string): GraphStatsJs;
 export function graphBuildInfo(root: string): GraphBuildInfoJs;
+export function graphGeneration(root: string): string | null;
 export function verifySourceCommit(root: string): SourceCoverageJs;
 export function verifyReviewBase(root: string): SourceCoverageJs;
 export function godNodes(root: string): Array<GodNodeJs>;
+export interface SymbolLocationJs {
+  id: string;
+  label: string;
+  file: string;
+  line: number;
+}
+export function symbolIndex(root: string, limit?: number): SymbolLocationJs[];
 export function listCommunities(root: string): CommunitiesJs;
 export function exportJsonCmd(root: string, outPath: string): void;
 export function exportHtmlCmd(root: string, outPath: string, mode?: string | null): void;
@@ -455,6 +467,7 @@ export function queryGraph(
   seeds?: string[] | null,
   view?: string | null,
   seen?: string[] | null,
+  operation?: 'callers' | 'callees' | 'tests' | 'source' | 'affected' | 'context' | null,
 ): QueryResultJs;
 export function repoMap(root: string, budget: number, detail?: string | null): RepoMapJs;
 export function findPath(

@@ -851,6 +851,16 @@ pub struct HistoryEntryJs {
 }
 
 #[napi(object)]
+pub struct ImpactStepJs {
+    pub from: String,
+    pub to: String,
+    pub relation: String,
+    pub evidence: String,
+    pub file: String,
+    pub line: Option<u32>,
+}
+
+#[napi(object)]
 pub struct AffectedHitJs {
     pub id: String,
     pub label: String,
@@ -859,6 +869,8 @@ pub struct AffectedHitJs {
     /// `EXTRACTED` (edge present in the source) or `INFERRED` (reconstructed
     /// from name references — direction not guaranteed).
     pub provenance: String,
+    pub path_evidence: String,
+    pub path: Vec<ImpactStepJs>,
     pub via_file: String,
     pub via_lines: Vec<u32>,
 }
@@ -866,6 +878,8 @@ pub struct AffectedHitJs {
 #[napi(object)]
 pub struct AffectedResultJs {
     pub text: String,
+    pub ranking_milliseconds: i64,
+    pub render_milliseconds: i64,
     pub rendered_tokens: i64,
     pub next_cursor: Option<i64>,
     pub seed: String,
@@ -1048,9 +1062,17 @@ fn community_label_map(db: &rusqlite::Connection) -> HashMap<i64, String> {
         .unwrap_or_default()
 }
 
+/// Cheap invalidation key for the Explorer's symbol list. Never a source freshness check.
+#[napi]
+pub fn graph_generation(root: String) -> napi::Result<Option<String>> {
+    let db = pipeline::inspect_graph_db(std::path::Path::new(&root))
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(meta_value(&db, "graph_generation"))
+}
+
 #[napi]
 pub fn graph_build_info(root: String) -> napi::Result<GraphBuildInfoJs> {
-    let db = pipeline::load_graph_db(&PathBuf::from(&root))
+    let db = pipeline::inspect_graph_db(&PathBuf::from(&root))
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     Ok(GraphBuildInfoJs {
         graph_published_at: meta_value(&db, "graph_published_at"),
@@ -1362,6 +1384,49 @@ fn verify_manifest_blobs(
     Ok(())
 }
 
+#[napi(object)]
+pub struct SymbolLocationJs {
+    pub id: String,
+    pub label: String,
+    pub file: String,
+    pub line: i64,
+}
+
+/// Lightweight picker data. Leave edges, source and document bodies in SQLite.
+/// Bounded suggestions prefer symbols with callers for setup's first query.
+/// The full picker skips the edge lookup and stays alphabetical per file type.
+#[napi]
+pub fn symbol_index(root: String, limit: Option<u32>) -> napi::Result<Vec<SymbolLocationJs>> {
+    let path = PathBuf::from(root).canonicalize()?;
+    let root = astria_paths::normalize(&path);
+    let db =
+        pipeline::inspect_graph_db(&path).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let fail = |e: rusqlite::Error| napi::Error::from_reason(e.to_string());
+    let mut stmt = db
+        .prepare(
+            "SELECT id, label, source_file, source_line FROM nodes
+         WHERE file_type IN ('code', 'test') AND source_line > 0
+           AND source_file != '' AND label != '' AND instr(id, '::') > 0
+         ORDER BY file_type,
+           CASE WHEN ?1 > 0 THEN EXISTS (
+             SELECT 1 FROM edges WHERE target = nodes.id AND relation = 'calls'
+           ) END DESC,
+           label COLLATE NOCASE, id LIMIT ?1",
+        )
+        .map_err(fail)?;
+    let rows = stmt
+        .query_map([limit.map(i64::from).unwrap_or(-1)], |row| {
+            Ok(SymbolLocationJs {
+                id: row.get(0)?,
+                label: row.get(1)?,
+                file: astria_paths::relative_display(&row.get::<_, String>(2)?, &root),
+                line: row.get(3)?,
+            })
+        })
+        .map_err(fail)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(fail)
+}
+
 #[napi]
 pub fn god_nodes(root: String) -> napi::Result<Vec<GodNodeJs>> {
     let db = pipeline::load_graph_db(&PathBuf::from(&root))
@@ -1519,8 +1584,10 @@ pub fn query_graph(
     seeds: Option<Vec<String>>,
     view: Option<String>,
     seen: Option<Vec<String>>,
+    operation: Option<String>,
 ) -> napi::Result<QueryResultJs> {
     use astria_mcp::context;
+    use context::SymbolOperation;
     let root_pb = PathBuf::from(&root).canonicalize()?;
     if detail
         .as_deref()
@@ -1536,6 +1603,16 @@ pub fn query_graph(
     query::validate_query(&question, &mode, depth.unwrap_or(2) as usize, budget).map_err(fail)?;
     let request = context::Request {
         question: &question,
+        operation: match operation.as_deref() {
+            None => None,
+            Some("callers") => Some(SymbolOperation::Callers),
+            Some("context") => Some(SymbolOperation::Context),
+            Some("callees") => Some(SymbolOperation::Callees),
+            Some("tests") => Some(SymbolOperation::Tests),
+            Some("source") => Some(SymbolOperation::Definition),
+            Some("affected") => Some(SymbolOperation::Affected),
+            Some(_) => return Err(napi::Error::from_reason("Unknown symbol operation")),
+        },
         mode: &mode,
         depth: depth.map(|d| d as usize),
         budget,
@@ -1745,6 +1822,8 @@ pub fn affected_node(
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let freshness = astria_detect::freshness::inspect(&db, &root_pb, true);
     let scope = astria_mcp::impact::Scope {
+        tests_only: false,
+        context_view: None,
         depth: depth.unwrap_or(2),
         relation: relation.as_deref(),
         outgoing: false,
@@ -1767,6 +1846,8 @@ pub fn affected_node(
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     Ok(AffectedResultJs {
         text: page.text,
+        ranking_milliseconds: page.ranking_milliseconds as i64,
+        render_milliseconds: page.render_milliseconds as i64,
         rendered_tokens: page.rendered_tokens as i64,
         next_cursor: page.next_cursor.map(|n| n as i64),
         freshness: freshness.into(),
@@ -1785,6 +1866,19 @@ pub fn affected_node(
                 depth: h.depth as i32,
                 relation: h.relation,
                 provenance: h.provenance,
+                path_evidence: h.path_evidence,
+                path: h
+                    .path
+                    .into_iter()
+                    .map(|s| ImpactStepJs {
+                        from: s.from,
+                        to: s.to,
+                        file: s.file,
+                        line: s.line,
+                        relation: s.relation,
+                        evidence: s.evidence,
+                    })
+                    .collect(),
                 via_file: h.via_file,
                 via_lines: h.via_lines,
             })

@@ -15,5 +15,7 @@ export function pageOptions(opts: PageOptions) {
 
 export function writePage(text: string, opts: PageOptions) {
   const { budget, cursor } = pageOptions(opts);
-  process.stdout.write(contextPage(text, budget, cursor).text);
+  const page = contextPage(text, budget, cursor);
+  process.stdout.write(page.text);
+  return page;
 }

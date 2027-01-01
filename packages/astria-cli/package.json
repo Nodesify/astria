@@ -18,6 +18,7 @@
     "!dist/*.dll"
   ],
   "scripts": {
+    "prebuild": "node ../../scripts/sync-astria-skill.mjs",
     "build": "tsc",
     "dev": "tsc --watch",
     "napi:build": "node ../../scripts/build-native.mjs",
@@ -46,7 +47,10 @@
     "url": "https://github.com/Nodesify/astria/issues"
   },
   "dependencies": {
-    "commander": "^12"
+    "@clack/prompts": "^1.9.1",
+    "clipboardy": "^5.3.2",
+    "commander": "^12",
+    "fuzzysort": "^4.1.0"
   },
   "devDependencies": {
     "tsx": "^4.23.15",

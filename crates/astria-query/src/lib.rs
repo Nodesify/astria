@@ -17,6 +17,7 @@ mod source;
 pub use source::{expand, View};
 mod store;
 pub use result::{AmbiguousSeed, QueryEdge, QueryNode, QueryResponse, SeedCandidate};
+pub use store::published_manifest;
 
 pub(crate) use render::*;
 #[allow(unused_imports)]

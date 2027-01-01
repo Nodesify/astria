@@ -53,7 +53,7 @@ flowchart LR
 
 ### `query_graph`
 
-Ask directly, for example `Who calls open_db?`, `open_db 调用了什么？`, `How does A reach B?` or `What changed?`. Explicit caller and callee questions follow calls in the requested direction. Change questions use the local Git working tree or staged diff. Other questions use graph search. Explicit seeds and DFS select graph traversal.
+Ask directly, for example `Who calls open_db?`, `open_db 调用了什么？`, `tests for open_db`, `How does A reach B?` or `What changed?`. Explicit caller and callee questions follow calls in the requested direction. Change questions use the local Git working tree or staged diff. Other questions use graph search. Explicit seeds and DFS select graph traversal.
 
 | Argument | Type | Default | Notes |
 |---|---|---|---|
@@ -65,11 +65,14 @@ Ask directly, for example `Who calls open_db?`, `open_db 调用了什么？`, `H
 | `detail` | `all` \| `high` | `all` | `high` keeps only `EXTRACTED`/`DECLARED` facts (a provenance-class filter, not a numeric threshold; inferred, semantic and learned edges are dropped) and prefers file-level nodes when ranking at equal relevance |
 | `cursor` | integer | `0` | Continuation token from a previous truncated result |
 | `seeds` | string[] | `[]` | Explicit node IDs, labels, symbol names, or unique source paths; ambiguous names report candidates instead of selecting one |
-| `view` | string | `compact` | Choose `signature` for declaration details or `source` for verified excerpts |
-| `seen` | string[] | `[]` | Up to 128 previously delivered snippet references |
+| `context` | boolean | `false` | Group a symbol's definition, production callers, related tests and source within one budget |
+| `view` | string | `source` with `context`, otherwise `compact` | Choose `signature` for declaration details or `source` for verified excerpts |
+| `seen` | string[] | stdio session or `[]` | Up to 128 previously delivered snippet references |
 | `structured` | boolean | `false` | Include full typed records from this page |
 
-The server sends the answer text once in `content`. Compact `structuredContent` reports the route, counts, timing, freshness and cursor. Reuse `snippetRefs` in `seen` across requests to skip lines already delivered. A new publication invalidates those references.
+The server sends the answer text once in `content`. Compact `structuredContent` reports the route, counts, timing, freshness and cursor. A stdio connection remembers its last 128 snippet references until reinitialization. Pass `seen: []` to request previously shown source. HTTP clients supply `snippetRefs` in `seen` for each request. After a new publication, restart pagination. References still match unchanged files under the same path, project and extraction rules. Requests verify current file bytes even when other local edits have made relationships stale.
+
+For an edit, call `query_graph` with `{"question":"open_db","context":true,"budget":500}`. Resolve ambiguous names with an exact ID. `affected` with `structured: true` exposes each hit's shortest `path`, the weakest evidence on that path in `pathEvidence` and the final edge's `provenance`. Use `graph_stats` or initialization `serverInfo` to check the running version, rules and supported query fields.
 
 With `structured: true`, results include `ambiguousSeeds` with candidate IDs and locations and `unresolvedSeeds` for missing names. Choose an exact candidate ID and query again to disambiguate. If no explicit seed resolves, the server returns an explicit miss; it does not substitute keyword seeds. The rendered text is budgeted, while structured candidate lists remain complete.
 

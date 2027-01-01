@@ -8,7 +8,7 @@
  * again before building.
  *
  * Checked: packages/astria-cli/package.json, its seven optionalDependencies,
- * the seven packages/astria-cli/npm/* manifests, .claude-plugin/plugin.json,
+ * the seven packages/astria-cli/npm/* manifests, Claude and Codex plugins,
  * both marketplace version declarations, server.json (name, version, description
  * length, npm identifier) and the lockfile's CLI entry.
  *
@@ -51,6 +51,12 @@ if (!pkg) {
   const plugin = readJson('.claude-plugin/plugin.json');
   if (plugin && plugin.version !== version) {
     fail(`.claude-plugin/plugin.json version ${plugin.version} != package.json version ${version}`);
+  }
+  if (existsSync(path.join(root, '.agents/plugins/marketplace.json'))) {
+    const codex = readJson('plugins/astria/plugin.json');
+    if (codex && codex.version !== version) {
+      fail(`plugins/astria/plugin.json version ${codex.version} != package.json version ${version}`);
+    }
   }
   const marketplace = readJson('.claude-plugin/marketplace.json');
   if (plugin && marketplace) {

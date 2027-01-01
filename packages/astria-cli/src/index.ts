@@ -11,7 +11,7 @@ import { communitiesCommand } from './commands/communities';
 import { explainCommand } from './commands/explain';
 import { exportCommand } from './commands/export';
 import { callflowCommand } from './commands/callflow';
-import { queryCommand } from './commands/query';
+import { queryCommand, type QueryCommand } from './commands/query';
 import { pathCommand } from './commands/path';
 import { mapCommand } from './commands/map';
 import { affectedCommand } from './commands/affected';
@@ -44,7 +44,7 @@ import { mergeGateCommand } from './commands/merge-gate';
 
 const program = new Command();
 
-const primary = ['risk', 'run', 'setup', 'map', 'query', 'explain', 'path', 'affected', 'status', 'update'];
+const primary = ['explore', 'setup', 'risk', 'run', 'map', 'query', 'context', 'callers', 'callees', 'tests', 'source', 'affected', 'explain', 'path', 'status', 'doctor', 'update'];
 const help = new Help();
 program
   .name('astria')
@@ -66,6 +66,8 @@ Start with a change
   astria risk --staged       Review callers and tests without building a persistent graph
 
 Explore a repository
+  astria                     Open Explorer in a terminal
+  astria setup --interactive Preview and choose integrations
   astria run .               Build a local index
   astria query "where are sessions created"
 
@@ -139,23 +141,49 @@ program
   .option('--cursor <n>', 'Continue at the record offset from the previous page', '0')
   .action(explainCommand);
 
-program
-  .command('query')
-  .description('Find code, callers, dependencies, paths and change evidence')
-  .argument('<question>', 'Search terms')
-  .option('--graph <path>', 'Path to project root', '.')
-  .option('--dfs', 'Use depth-first search instead of breadth-first')
-  .option('--depth <n>', 'Override depth (calls 1, definitions 0, otherwise 2, or [query] depth in .astria.toml)')
-  .option('--budget <n>', `Token budget for output (default ${DEFAULT_QUERY_BUDGET}, or [query] budget in .astria.toml)`)
-  .option('--directed', 'Follow edges only in their stored direction (caller -> callee)')
-  .option('--detail <level>', 'Fidelity tier: "high" keeps only EXTRACTED/DECLARED facts')
-  .option('--cursor <n>', 'Continuation token from a previous truncated query', '0')
-  .option('--view <level>', 'Evidence level: compact, signature or source', 'compact')
-  .option('--seen <ref>', 'Skip source lines from a previous snippet reference (repeatable)', (value: string, previous: string[]) => [...previous, value], [] as string[])
-  .option('--no-embed', 'Skip auto-merged embedding seeds even when the graph has vectors')
-  .option('--seed <symbol>', 'Explicit seed node (repeatable): id, label, or source path. The traversal starts from these instead of keyword ranking; unresolved seeds are reported', (value: string, previous: string[]) => [...previous, value], [] as string[])
-  .option('--json', 'Emit machine-readable JSON')
-  .action(queryCommand);
+program.command('explore')
+  .description('Browse symbols, inspect changes and copy context in a terminal')
+  .argument('[path]', 'Project root', '.')
+  .action(async (root: string) => {
+    try {
+      if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Explorer needs a terminal. Use astria query or astria setup --dry-run in scripts.');
+      const { explore } = await import('./explore.js');
+      await explore(root);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    }
+  });
+
+const queries = [
+  program.command('query').description('Find code, callers, dependencies, paths and change evidence'),
+  program.command('context').description('Get a symbol definition, production callers, related tests and verified excerpts'),
+  program.command('callers').description('Find incoming calls to a symbol'),
+  program.command('callees').description('Find calls made by a symbol'),
+  program.command('tests').description('Find related tests through indexed dependencies'),
+  program.command('source').description('Read verified source around a definition'),
+];
+for (const command of queries) {
+  const name = command.name() as QueryCommand;
+  const search = name === 'query' || name === 'context';
+  command
+    .argument(search ? '<question>' : '<symbol>', search ? 'Search terms' : 'Node ID or label')
+    .option('--graph <path>', 'Path to project root', '.')
+    .option('--depth <n>', 'Override depth (calls 1, definitions 0, otherwise 2, or [query] depth in .astria.toml)')
+    .option('--budget <n>', `Token budget for output (default ${DEFAULT_QUERY_BUDGET}, or [query] budget in .astria.toml)`)
+    .option('--detail <level>', 'Fidelity tier: "high" keeps only EXTRACTED/DECLARED facts')
+    .option('--cursor <n>', 'Continuation token from a previous truncated query', '0')
+    .option('--view <level>', 'Evidence level: compact, signature or source', name === 'source' || name === 'context' ? 'source' : 'compact')
+    .option('--seen <ref>', 'Skip source lines from a previous snippet reference (repeatable)', (value: string, previous: string[]) => [...previous, value], [] as string[])
+    .option('--session <name>', 'Reuse verified source references within a named project task')
+    .option('--json', 'Emit machine-readable JSON')
+    .action((term, options) => queryCommand(term, options, name));
+  if (search) command
+    .option('--dfs', 'Use depth-first search instead of breadth-first')
+    .option('--directed', 'Follow edges only in their stored direction (caller -> callee)')
+    .option('--no-embed', 'Skip auto-merged embedding seeds even when the graph has vectors')
+    .option('--seed <symbol>', 'Explicit starting node ID, label or source path (repeatable)', (value: string, previous: string[]) => [...previous, value], [] as string[]);
+}
 
 program
   .command('path')
@@ -356,7 +384,7 @@ program
 
 program
   .command('usage')
-  .description('Agent tool usage recorded locally by the MCP server (.astria/usage.jsonl)')
+  .description('Local context and usage statistics for MCP, CLI and Explorer')
   .option('--graph <path>', 'Path to project root', '.')
   .option('--since <duration>', 'Window such as 24h, 7d or 30m', '7d')
   .option('--json', 'Emit machine-readable JSON')
@@ -371,12 +399,14 @@ program
 registerSetupCommand(program);
 registerInstallCommand(program);
 program.command('doctor')
-  .description('Check installation, native runtime, integrations, permissions and graph compatibility without changing setup')
+  .description('Check the local index, runtime, agents and hooks')
+  .option('--fix', 'Repair registered integrations and relink existing managed Git hooks')
+  .option('--dry-run', 'Preview --fix without writing')
   .option('--graph <path>', 'Project root', '.')
   .option('--scope <scope>', 'project or user', 'project')
   .option('--json', 'Machine-readable report; exit 1 on errors')
   .option('--integrity', 'Inspect graph integrity and extraction coverage only')
-  .action(opts => opts.integrity ? diagnoseCommand(opts) : doctorCommand(opts));
+  .action(opts => opts.integrity && !opts.fix && !opts.dryRun ? diagnoseCommand(opts) : doctorCommand(opts));
 registerHookCommand(program);
 
 const mergeDriverCmd = program
@@ -501,7 +531,10 @@ program
   });
 
 if (require.main === module) {
-  if (process.argv[2] === '--help-all') {
+  if (process.argv.length === 2) {
+    if (process.stdin.isTTY && process.stdout.isTTY) void program.parseAsync(['explore'], { from: 'user' });
+    else program.outputHelp();
+  } else if (process.argv[2] === '--help-all') {
     program.setOptionValue('helpAll', true);
     program.outputHelp();
   } else void program.parseAsync();

@@ -246,6 +246,7 @@ function getGitRoot(projectDir: string): string | null {
   try {
     const result = execSync('git rev-parse --show-toplevel', {
       cwd: projectDir,
+      stdio: ['ignore', 'pipe', 'ignore'],
       encoding: 'utf-8',
     }).trim();
     return result;
@@ -283,9 +284,6 @@ function hookPathOrNull(hooksDir: string, hookName: string): string | null {
 function installHook(hooksDir: string, def: HookDef, entry: string): string {
   const hookPath = hookPathOrNull(hooksDir, def.hookName);
   if (!hookPath) return `${def.hookName}: skipped (unsafe hook name)`;
-  if (!fs.existsSync(hooksDir)) {
-    fs.mkdirSync(hooksDir, { recursive: true });
-  }
 
   if (fs.existsSync(hookPath)) {
     let content = fs.readFileSync(hookPath, 'utf-8');
@@ -306,7 +304,7 @@ function installHook(hooksDir: string, def: HookDef, entry: string): string {
       // Refresh the script body when it predates the current template
       // (sentinel: ASTRIA_HOOK_VERSION resolver). Without this, fixed
       // templates would never reach already-installed hooks.
-      const current = content.includes(VERSION_SENTINEL);
+      const current = content.includes(VERSION_SENTINEL) && content.split(def.startMarker).length === 2;
       // And when it records another CLI: one that has moved away or been
       // removed (a versioned install directory), or a second install that
       // the user now runs `hook install` from.
@@ -342,8 +340,7 @@ function installHook(hooksDir: string, def: HookDef, entry: string): string {
       : `${def.hookName}: appended to existing hook`;
   }
 
-  writeTextAtomic(hookPath, '#!/usr/bin/env node\n\n' + def.script(entry));
-  try { fs.chmodSync(hookPath, 0o755); } catch { /* Windows */ }
+  writeTextAtomic(hookPath, '#!/usr/bin/env node\n\n' + def.script(entry), 0o755);
   return `${def.hookName}: installed`;
 }
 
@@ -387,6 +384,26 @@ function uninstallGitHooksRaw(projectDir: string): string[] {
   return HOOK_DEFS.map(def => uninstallHook(hooksDir, def));
 }
 
+/** Relink and deduplicate only already managed Git hooks. */
+export function repairGitHooks(projectDir: string, skipped: string[]): void {
+  const root = getGitRoot(projectDir);
+  if (!root || path.resolve(root) !== path.resolve(projectDir)) return;
+  const hooksDir = getHooksDir(root);
+  for (const def of HOOK_DEFS) {
+    const file = hookPathOrNull(hooksDir, def.hookName);
+    if (!file || !fs.existsSync(file)) continue;
+    const body = fs.readFileSync(file, 'utf8');
+    if (!body.includes(def.startMarker) && !hasLegacyMarker(body, def)) continue;
+    if ([def, ...def.legacyMarkers].some(({ startMarker, endMarker }) =>
+      body.split(startMarker).length !== body.split(endMarker).length)) {
+      skipped.push('Incomplete hook markers in ' + file);
+      continue;
+    }
+    const result = installHook(hooksDir, def, cliEntry());
+    if (result.includes('skipped')) skipped.push(result);
+  }
+}
+
 export function statusGitHooks(projectDir: string): string[] {
   const gitRoot = getGitRoot(projectDir);
   if (!gitRoot) return ['Not a git repository'];
@@ -408,7 +425,7 @@ export function statusGitHooks(projectDir: string): string[] {
           results.push(`${def.hookName}: installed, but its CLI is gone - run hook install to re-link it`);
         } else {
           const release = releaseForEntry(recorded ?? undefined);
-          const outdated = !content.includes(VERSION_SENTINEL);
+          const outdated = !content.includes(VERSION_SENTINEL) || content.split(def.startMarker).length !== 2;
           const warning = release !== cliRelease || outdated
             ? ` (version mismatch or unverified, running ${cliRelease}. Align CLI and run astria hook install)` : '';
           results.push(`${def.hookName}: installed ${release ?? 'unknown'} at ${recorded ?? 'unknown entry'}${warning}`);

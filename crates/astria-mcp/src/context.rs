@@ -10,6 +10,8 @@ use std::{path::Path, time::Instant};
 enum Intent<'a> {
     Calls(&'a str, bool),
     Consumers(&'a str),
+    Tests(&'a str),
+    Context(&'a str),
     Definition(&'a str),
     Path(&'a str, &'a str),
     Changes(bool),
@@ -94,6 +96,10 @@ fn intent(question: &str) -> Intent<'_> {
         ("impact of ", ""),
         ("修改", "会影响什么"),
         ("", "影响范围"),
+        ("context for ", ""),
+        ("", "的修改上下文"),
+        ("tests for ", ""),
+        ("", "有哪些关联测试"),
         ("where is ", " implemented"),
         ("where is ", " defined"),
         ("definition of ", ""),
@@ -114,6 +120,8 @@ fn intent(question: &str) -> Intent<'_> {
                         _,
                     )
                     | (_, "影响范围" | " changes") => Intent::Consumers(name),
+                    ("context for ", _) | (_, "的修改上下文") => Intent::Context(name),
+                    ("tests for ", _) | (_, "有哪些关联测试") => Intent::Tests(name),
                     ("definition of ", _)
                     | (
                         _,
@@ -130,6 +138,8 @@ fn intent(question: &str) -> Intent<'_> {
 
 pub struct Request<'a> {
     pub question: &'a str,
+    /// CLI symbol commands accept exact IDs, including punctuation and Unicode.
+    pub operation: Option<SymbolOperation>,
     pub depth: Option<usize>,
     pub budget: i64,
     pub cursor: usize,
@@ -141,7 +151,35 @@ pub struct Request<'a> {
     pub seen: &'a [String],
 }
 
+#[derive(Clone, Copy)]
+pub enum SymbolOperation {
+    Callers,
+    Callees,
+    Tests,
+    Definition,
+    Affected,
+    Context,
+}
+
 fn select<'a>(r: &Request<'a>) -> Intent<'a> {
+    if let Some(operation) = r.operation {
+        return match operation {
+            SymbolOperation::Context if !r.seeds.is_empty() || r.mode != "bfs" || r.directed => {
+                Intent::Search
+            }
+            SymbolOperation::Context => match intent(r.question) {
+                Intent::Search if !r.question.trim().contains(char::is_whitespace) => {
+                    Intent::Context(r.question.trim())
+                }
+                other => other,
+            },
+            SymbolOperation::Callers => Intent::Calls(r.question, false),
+            SymbolOperation::Callees => Intent::Calls(r.question, true),
+            SymbolOperation::Tests => Intent::Tests(r.question),
+            SymbolOperation::Definition => Intent::Definition(r.question),
+            SymbolOperation::Affected => Intent::Consumers(r.question),
+        };
+    }
     if !r.seeds.is_empty() || r.mode != "bfs" {
         return Intent::Search;
     }
@@ -201,6 +239,66 @@ pub fn changes(root: &Path, r: &Request<'_>) -> Result<Option<QueryResponse>> {
     Ok(Some(response))
 }
 
+fn disambiguate(
+    db: &Connection,
+    root: Option<&Path>,
+    name: &str,
+    choices: Vec<astria_analyze::affected::Seed>,
+    r: &Request<'_>,
+) -> Result<QueryResponse> {
+    let dir = root.map(astria_paths::normalize);
+    let fresh = root.map(|dir| {
+        astria_detect::freshness::inspect_with_manifest(
+            db,
+            dir,
+            false,
+            Some(&astria_query::published_manifest(db)),
+        )
+    });
+    let mut header = fresh
+        .as_ref()
+        .and_then(crate::freshness::warning)
+        .unwrap_or_default();
+    header.push_str(&format!(
+        "Ambiguous symbol. Choose an exact ID from {} candidates.\n",
+        choices.len()
+    ));
+    let mut candidates = choices
+        .into_iter()
+        .map(|n| astria_query::SeedCandidate {
+            source_file: dir
+                .as_deref()
+                .map(|d| astria_paths::relative_display(&n.file, d))
+                .unwrap_or(n.file),
+            id: n.id,
+            label: n.label,
+            source_line: n.line.map(i64::from),
+            repo: None,
+        })
+        .collect::<Vec<_>>();
+    let (text, next_cursor) = budgeted_page(&header, candidates.len(), r.cursor, r.budget, |i| {
+        let c = &candidates[i];
+        let at = c.source_line.map(|l| format!(":{l}")).unwrap_or_default();
+        format!("{}{}  {}\n", c.source_file, at, c.id)
+    })?;
+    candidates.truncate(next_cursor.unwrap_or(candidates.len()));
+    candidates.drain(..r.cursor);
+    Ok(QueryResponse {
+        rendered_tokens: count_response_tokens(&text),
+        text,
+        next_cursor,
+        route: "ambiguous".into(),
+        graph_generation: fresh.as_ref().and_then(|f| f.graph_generation.clone()),
+        graph_built_at: fresh.as_ref().and_then(|f| f.graph_built_at.clone()),
+        freshness: fresh,
+        ambiguous_seeds: vec![astria_query::AmbiguousSeed {
+            seed: name.into(),
+            candidates,
+        }],
+        ..Default::default()
+    })
+}
+
 pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryResponse> {
     let started = Instant::now();
     let depth = r.depth.unwrap_or(2);
@@ -210,7 +308,7 @@ pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryRes
         .parent()
         .and_then(Path::parent)
         .filter(|_| path.ends_with(".astria/db.sqlite"));
-    let route = select(r);
+    let mut route = select(r);
     if let Intent::Changes(_) = route {
         let dir = root.ok_or_else(|| AstriaError::Graph("Changes require a local graph".into()))?;
         if let Some(answer) = changes(dir, r)? {
@@ -224,11 +322,32 @@ pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryRes
         .is_autocommit()
         .then(|| db.unchecked_transaction())
         .transpose()?;
+    let mut selected = None;
+    if let Intent::Context(name)
+    | Intent::Definition(name)
+    | Intent::Calls(name, _)
+    | Intent::Consumers(name)
+    | Intent::Tests(name) = route
+    {
+        let choices = astria_analyze::affected::candidates(db, name)?;
+        if choices.len() > 1 {
+            let mut answer = disambiguate(db, root, name, choices, r)?;
+            answer.elapsed_milliseconds = started.elapsed().as_millis() as u64;
+            return Ok(answer);
+        }
+        if choices.is_empty() && matches!(route, Intent::Context(_)) {
+            route = Intent::Search;
+        }
+        selected = choices.into_iter().next().map(|item| item.id);
+    }
     let mut response = match route {
         Intent::Definition(_) | Intent::Search => {
             let mut explicit = Vec::new();
             if let Intent::Definition(name) = route {
-                explicit.push(resolve_id(db, name)?);
+                explicit.push(match selected {
+                    Some(id) => id,
+                    None => resolve_id(db, name)?,
+                });
             }
             let defined = !explicit.is_empty();
             let limit = match r.view {
@@ -263,7 +382,14 @@ pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryRes
             answer
         }
         _ => {
-            let fresh = root.map(|dir| astria_detect::freshness::inspect(db, dir, false));
+            let fresh = root.map(|dir| {
+                astria_detect::freshness::inspect_with_manifest(
+                    db,
+                    dir,
+                    false,
+                    Some(&astria_query::published_manifest(db)),
+                )
+            });
             let header = fresh
                 .as_ref()
                 .map(|f| {
@@ -288,20 +414,36 @@ pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryRes
                     }
                     page
                 }
-                Intent::Calls(name, _) | Intent::Consumers(name) => {
+                Intent::Calls(name, _)
+                | Intent::Consumers(name)
+                | Intent::Tests(name)
+                | Intent::Context(name) => {
                     let outgoing = matches!(route, Intent::Calls(_, true));
                     let calls = matches!(route, Intent::Calls(..));
                     let scope = Scope {
                         outgoing,
                         depth: r.depth.unwrap_or(if calls { 1 } else { 2 }) as u32,
                         relation: calls.then_some("calls"),
+                        tests_only: matches!(route, Intent::Tests(_)),
+                        context_view: matches!(route, Intent::Context(_)).then_some(r.view),
                         high: r.high,
                     };
                     let dir = root.map(astria_paths::normalize);
                     let render = |limit| {
-                        impact::page(db, dir.as_deref(), name, scope, limit, r.cursor, &header)
+                        impact::page(
+                            db,
+                            dir.as_deref(),
+                            selected.as_deref().unwrap_or(name),
+                            scope,
+                            limit,
+                            r.cursor,
+                            &header,
+                        )
                     };
-                    let page = if r.view != View::Compact && r.budget >= 320 {
+                    let page = if scope.context_view.is_none()
+                        && r.view != View::Compact
+                        && r.budget >= 320
+                    {
                         match render(r.budget / 2) {
                             Err(AstriaError::Graph(e)) if e.starts_with("budget too small") => {
                                 render(r.budget)?
@@ -316,7 +458,9 @@ pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryRes
                         "SELECT label,file_type,source_file,source_line,signature FROM nodes WHERE id=?1"
                     )?;
                     let mut nodes = Vec::new();
-                    for id in std::iter::once(&result.seed).chain(result.hits.iter().map(|h| &h.id))
+                    for (i, id) in std::iter::once(&result.seed)
+                        .chain(result.hits.iter().map(|h| &h.id))
+                        .enumerate()
                     {
                         nodes.push(info.query_row([id], |row| {
                             let file: String = row.get(2)?;
@@ -336,23 +480,54 @@ pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryRes
                                 community: None,
                                 summary: None,
                                 match_line: None,
-                                retrieval_reason: if *id == result.seed {
-                                    "target"
+                                retrieval_reason: if i == 0 {
+                                    "target".into()
                                 } else {
-                                    "indexed relationship"
-                                }
-                                .into(),
+                                    let h = &result.hits[i - 1];
+                                    format!(
+                                        "{} · {} · hop {} · {}",
+                                        impact::group(h),
+                                        h.relation,
+                                        h.depth,
+                                        h.path_evidence
+                                    )
+                                },
                             })
                         })?);
                     }
                     let mut edges = Vec::new();
+                    let mut emitted = std::collections::HashSet::new();
                     for h in &result.hits {
+                        for step in h.path.iter().take(h.path.len().saturating_sub(1)) {
+                            if emitted.insert((
+                                &step.from,
+                                &step.to,
+                                &step.relation,
+                                &step.file,
+                                &step.evidence,
+                                step.line,
+                            )) {
+                                edges.push(QueryEdge {
+                                    source: step.from.clone(),
+                                    target: step.to.clone(),
+                                    relation: step.relation.clone(),
+                                    confidence: step.evidence.clone(),
+                                    confidence_score: None,
+                                    source_file: step.file.clone(),
+                                    source_line: step.line.map(i64::from),
+                                });
+                            }
+                        }
                         for (parent, site, confidence) in &h.links {
                             let (a, b) = if outgoing {
                                 (parent, &h.id)
                             } else {
                                 (&h.id, parent)
                             };
+                            if !emitted.insert((a, b, &h.relation, &h.via_file, confidence, *site))
+                            {
+                                continue;
+                            }
                             edges.push(QueryEdge {
                                 source: a.clone(),
                                 target: b.clone(),
@@ -368,15 +543,19 @@ pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryRes
                         text: page.text,
                         next_cursor: page.next_cursor,
                         node_count: result.total + 1,
-                        edge_count: page.total_edges,
+                        edge_count: page.total_edges.max(edges.len()),
                         ranking_milliseconds: page.ranking_milliseconds,
                         render_milliseconds: page.render_milliseconds,
                         nodes,
                         edges,
-                        route: if outgoing {
+                        route: if scope.context_view.is_some() {
+                            "context"
+                        } else if outgoing {
                             "callees"
                         } else if calls {
                             "callers"
+                        } else if scope.tests_only {
+                            "tests"
                         } else {
                             "affected"
                         }
@@ -397,7 +576,12 @@ pub fn query(db: &Connection, db_path: &str, r: &Request<'_>) -> Result<QueryRes
     let start = Instant::now();
     if matches!(
         route,
-        Intent::Search | Intent::Definition(_) | Intent::Calls(..) | Intent::Consumers(_)
+        Intent::Search
+            | Intent::Definition(_)
+            | Intent::Calls(..)
+            | Intent::Consumers(_)
+            | Intent::Tests(_)
+            | Intent::Context(_)
     ) {
         astria_query::expand(db, db_path, &mut response, r.view, r.seen, r.budget)?;
     }

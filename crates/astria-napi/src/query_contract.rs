@@ -58,7 +58,7 @@ impl From<astria_detect::freshness::GraphFreshness> for GraphFreshnessJs {
 #[napi]
 pub fn graph_freshness(root: String) -> napi::Result<GraphFreshnessJs> {
     let root = std::path::PathBuf::from(root).canonicalize()?;
-    let db = crate::pipeline::load_graph_db(&root)
+    let db = crate::pipeline::inspect_graph_db(&root)
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     let transaction = db
         .unchecked_transaction()

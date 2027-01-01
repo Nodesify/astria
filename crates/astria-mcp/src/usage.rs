@@ -18,6 +18,10 @@ pub fn record_call(db_path: &str, params: &Value, elapsed_ms: u128, result: &Val
     let content = &result["structuredContent"];
     let freshness = &content["freshness"];
     let mut fields = json!({"trigger": trigger, "failed": result["isError"] == true});
+    fields["client"] = json!("mcp");
+    fields["queryFeatures"] = json!(*crate::QUERY_FEATURES);
+    fields["serverVersion"] = json!(crate::SERVER_VERSION.as_str());
+    fields["extractionRules"] = json!(astria_core::EXTRACTION_HASH_VERSION);
     if let Some(tokens) = content["renderedTokens"].as_u64() {
         fields["renderedTokens"] = json!(tokens);
         fields["truncated"] = json!(
@@ -28,6 +32,8 @@ pub fn record_call(db_path: &str, params: &Value, elapsed_ms: u128, result: &Val
         );
         fields["expanded"] = json!(
             params["arguments"]["cursor"].as_u64().unwrap_or(0) > 0
+                || (params["arguments"]["context"] == true
+                    && params["arguments"]["view"].is_null())
                 || matches!(
                     params["arguments"]["view"].as_str(),
                     Some("signature" | "source")

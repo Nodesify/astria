@@ -20,7 +20,8 @@ queue. Check `astria status` for running or queued updates. Rerun
 | [Review a staged change](#graph-health) | `astria risk --staged` |
 | [Build a graph](#building-the-graph) | `astria run .` |
 | [Refresh after edits](#building-the-graph) | `astria update .` |
-| [Trace callers](#querying) | `astria affected <node-id>` |
+| [Find callers or tests](#querying) | `astria callers <symbol>` or `astria tests <symbol>` |
+| [Browse a project](../getting-started#open-explorer) | `astria explore [path]` |
 | [Configure an agent](#assistant-integration) | `astria setup` |
 | [Check an installation](#installation-diagnostics) | `astria doctor` |
 
@@ -97,11 +98,25 @@ Builds also pick up, automatically:
 
 ## Querying
 
+Run `astria` in an interactive terminal to open Explorer. In a pipeline, the bare command prints help. `astria explore [path]` opens a specific project. Search by name or path, select an exact symbol, and copy the rendered context or shell command. Explorer keeps a per-session budget and recent snippet references.
+
+```bash
+astria callers open_db                 # incoming calls
+astria callees open_db                 # outgoing calls
+astria tests open_db --depth 3         # related tests through production code
+astria source open_db                  # verified lines around a definition
+astria context open_db --budget 500 --session db-edit
+```
+
+For a proposed change, pass a symbol to `context`. A single budget covers its definition, direct production callers, related tests, indirect impact, limitations and optional excerpts. If several definitions match, select an exact ID from the candidates. A question such as `"Who calls open_db?"` requests that specific view. Use `--view compact` to spend more of the page on locations.
+
+Symbol commands accept a label or exact node ID. `tests` filters the indexed consumers before pagination. Fixtures, benchmarks and examples have separate groups. Test detection relies on file types and paths. Static relationships cannot establish runtime coverage. `source` and `context` default to source view. All five commands accept `--graph`, `--depth`, `--detail`, `--budget`, `--view`, `--cursor`, `--session`, repeated `--seen` and `--json`. `context` also accepts the search options of `query`.
+
 AST citations use one-based lines. Queries return qualifying relationships between all selected nodes, including relationships between seeds and cycles; depth controls node discovery. Repo maps exclude unlocated references and stubs and budget complete records using the response tokenizer. Lexical corpus data is cached per graph generation. Markdown frontmatter can set `status: current`, `resolved`, or `superseded`, plus `resolution` and `superseded_by`; document sections, chunks and enriched concepts inherit this metadata. Rendered answers disclose it, and historical documents receive less relevance unless the question asks for history.
 
 ```bash
 astria explain <node> [--budget N] [--cursor N] [--graph .] [--json]      # Explain a node and its connections
-astria query <question> [--view compact|signature|source] [--seen <ref>]... [--seed <symbol>]... [--dfs] [--depth 2] [--budget 700] [--directed] [--detail high] [--cursor N] [--no-embed] [--json] [--graph .]  # BFS/DFS traversal; --seed anchors it at known symbols
+astria query <question> [--view compact|signature|source] [--session <name>] [--seen <ref>]... [--seed <symbol>]... [--dfs] [--depth 2] [--budget 700] [--directed] [--detail high] [--cursor N] [--no-embed] [--json] [--graph .]  # BFS/DFS traversal; --seed anchors it at known symbols
 astria path <A> <B> [--budget N] [--cursor N] [--directed] [--detail high] [--json] [--graph .]   # Shortest path between two concepts
 astria affected <node> [--budget N] [--cursor N] [--depth 2] [--relation R] [--json] [--graph .]  # Indexed consumers within the chosen scope
 astria map [--budget 700] [--detail high] [--json] [--graph .]  # PageRank-ranked repo map with top symbols
@@ -125,8 +140,9 @@ astria query "Where is open_db defined?" --view signature
 astria query "What changed?"
 ```
 
-- `--view compact` is the default. It returns locations and relationship evidence. `--view signature` reserves room for signatures. `--view source` adds short excerpts from current indexed code files, with file and line references. A changed or unavailable source cannot supply a verified excerpt.
-- `--seen <ref>` accepts one of the previous answer's `snippetRefs`. Repeat it for multiple excerpts. These references depend on the project, index generation, file digest and lines. Only previously delivered source lines are suppressed. The client chooses which references to retain.
+- `--view compact` is the default. It returns locations and relationship evidence. `--view signature` reserves room for signatures. `--view source` adds short excerpts from current indexed code files, with file and line references. A changed or unavailable file cannot supply a verified excerpt. A local edit elsewhere can leave an excerpt verifiable when the index rules match. Relationships may still be stale.
+- `--seen <ref>` accepts one of the previous answer's `snippetRefs`. Repeat it for multiple excerpts. These references depend on the project, extraction rules, path, file digest and lines. Only previously delivered source lines are suppressed. The client chooses which references to retain.
+- `--session <name>` remembers up to 128 references in each of eight recent project tasks in `.astria/seen.json`. Only hashed task names and opaque references are saved. Omit both options to reread. Restart pagination after publication. References to unchanged files can still be reused.
 - `affected`, `explain`, `path` and `risk` also accept `--budget` and `--cursor` for text. For `query` and `affected`, JSON describes the current page and includes `nextCursor`. Other commands retain complete machine-readable output. Repeat the same request with the returned offset while the source and graph stay unchanged.
 
 
@@ -295,24 +311,29 @@ URL fetching is SSRF-guarded: only `http`/`https` schemes are accepted; each hos
 ```bash
 astria mcp [--graph .]                    # MCP over stdio (the default)
 astria mcp --http [--port 8620] [--host 127.0.0.1] [--token <t>] [--projects a=./b name2=./c] [--allow-origin http://localhost:5173]  # MCP over HTTP, multi-project
-astria setup [path] [--platform <name...>] [--all] [--scope project|user] [--no-build] [--no-git-hooks] [--json]  # Detect agents, install, build, first query
+astria setup [path] [--interactive] [--dry-run] [--platform <name...> | --all | --cli-only]
+  [--scope project|user] [--no-build] [--embed] [--no-agent-hooks] [--no-git-hooks] [--json]
 astria install [--platform claude] [--all] [--scope project|user]  # Skill + MCP registration for one AI platform or all (claude, codex, gemini, cursor, copilot, aider, opencode, kiro, trae, zcode, vscode, windsurf, cline, roo, amp, pi)
 astria uninstall [--platform claude] [--all] [--scope project|user] [--purge-project] [--purge-global]
 astria hook install|uninstall|status  # Git hook management
 astria hook session-start            # Agent SessionStart hook with freshness and query guidance (internal)
 astria hook-guard <mode>            # Editor PreToolUse guard (search | read | gemini) — installed into .claude/settings.json
-astria usage [--graph .] [--since 7d] [--json]  # Local MCP tool-call counts, stale rate and latency
+astria usage [--graph .] [--since 7d] [--json]  # Local MCP, CLI and Explorer context usage
 astria version [--json]             # Long-form counterpart of -V
 astria merge-driver install|uninstall|run  # Gitattributes merge driver for the graph file
 ```
 
-`setup` is the one-command activation path: it detects installed agents (binaries and their configuration directories), installs the selected integrations, builds the graph when it is missing or stale, and runs a budgeted `repo_map` as a smoke test. In a git repository it also installs the post-commit/checkout/merge hooks unless `--no-git-hooks` is passed. `--no-build` stops after installation; `--platform` and `--all` override detection. It warns when `astria` is not on `PATH`, because the MCP configurations it writes name that command.
+`setup --interactive` requires a terminal. Choose assistants, project or user scope, editor hooks, Git hooks and indexing. Review changes and confirm. `--dry-run` previews planned files, indexing, conflicts and version differences. Combine it with `--json` in automation. Interactive mode and JSON are mutually exclusive.
 
-`astria usage --since 7d` reads local MCP calls from `.astria/usage.jsonl`. Use durations such as `30m`, `24h` or `7d`. The file contains no questions and stays on disk. Counts cover tool calls only. They cannot identify people or measure CLI adoption. Only explicit client labels identify voluntary, required or automatic calls. Other calls are unknown. The stale rate uses calls with a known current status. The report shows the other calls separately.
+Plain `setup` applies detected integrations. `--platform` selects specific assistants. `--all` selects every project integration. With no detected assistants or with `--cli-only`, setup indexes locally. Project integrations include supported editor hooks and Git refresh hooks by default. Omit them with `--no-agent-hooks` and `--no-git-hooks`. These options skip installation of hooks. For existing hooks see [removal](../guides/installation-lifecycle).
+
+`--no-build` stops after configuration and requires at least one assistant. The `--cli-only` option always enables indexing. `--embed` includes local embeddings where supported. Setup reuses a fresh index and protects saved paid indexing policies. After indexing, the first query shows callers for a real symbol or a small repository map for document projects.
+
+`astria usage --since 7d` reads `.astria/usage.jsonl`. Choose a window like `30m`, `24h` or `7d`. Counts include local MCP calls and indexed CLI and Explorer requests, including failures. Git review without an index leaves no usage file. Unknown client, timing, outcome and token values stay separate from measured calls. MCP trigger labels come from the client. The stale rate uses calls with known freshness.
 
 The context totals separate measured rendered tokens from serialized result bytes. They include truncated replies, requests for another page or more detail, and skipped source lines. Absent client usage stays unknown. MCP clients may report input and cached input separately through numeric `params._meta` keys `io.nodesify.astria/inputTokens` and `io.nodesify.astria/cachedInputTokens`. No prompts or source lines are added to the usage log.
 
-For successful local `query_graph` calls the report gives median query time and median source-check time by phase. `first` starts a new snapshot, `repeat` sees the same source state, and `afterEdit` sees a different state since the previous check on that snapshot. A newly published graph starts a new snapshot.
+For local queries with timing data the report gives median and P95 query time and median source-check time by phase. `first` starts a new snapshot, `repeat` sees the same source state, and `afterEdit` sees a different state since the previous check on that snapshot. A newly published graph starts a new snapshot. These phases reflect a process and index snapshot. Separate CLI processes usually start at `first`.
 
 ### Team serving & CI {#team-serving}
 
@@ -340,9 +361,13 @@ The graph compounds in value as you query it. Every query records which (seed, d
 
 ```bash
 astria doctor [--graph .] [--scope project|user] [--json]
+astria doctor --fix --dry-run
+astria doctor --fix
 ```
 
-Checks the packaged CLI and native release, the executable on PATH, recorded Git hook targets, Node, native loading, embedding support, executable resolution, scoped integrations, managed file integrity, permissions, git hooks, source freshness of the graph, managed Claude agent hooks and graph compatibility. Exit 1 on errors; warnings are advisory. Installation defaults to project scope. Project and global data deletion are separate options; the combined `--purge` option is removed. See [Install, upgrade and remove Astria](../guides/installation-lifecycle) for setup, recovery and package removal.
+The report separates `projectReady` from `integrations` and compares the running CLI, native build, PATH executable, configured servers, hook targets and index rules. `versions.lastMcpFeatures` describes the most recent recorded MCP request. To check a running server, inspect `serverInfo` or call `graph_stats` in the editor. Conflicts and errors exit 1.
+
+Preview a repair with `--fix --dry-run`. Use `--fix` from the intended CLI to refresh owned files, restore registered settings and relink existing managed Git hooks. Customized files and disabled hooks stay in place. The command never installs global packages, restarts editors or rebuilds the index. Resolve any remaining PATH differences and run `astria status` before refreshing. See [Install, upgrade and remove Astria](../guides/installation-lifecycle).
 
 ## Retrieval explanations and refresh recommendations
 

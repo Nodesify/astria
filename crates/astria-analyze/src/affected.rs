@@ -3,6 +3,7 @@
 // importers, inheritors, users) outward from a seed node.
 // Ported from upstream astria v8 affected.py.
 
+use crate::risk::EvidenceStep;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -34,13 +35,54 @@ pub struct AffectedHit {
     /// Edge provenance: `EXTRACTED` (present in the source) or `INFERRED`
     /// (reconstructed from name references — direction is not guaranteed).
     pub provenance: String,
+    /// The weakest link on the strongest shortest path, from the seed outward.
+    pub path_evidence: String,
+    pub path: Vec<EvidenceStep>,
     /// File containing the referencing edge — the call site, not the definition.
     pub via_file: String,
     /// Distinct use sites in the caller, in source order.
     pub via_lines: Vec<u32>,
-    pub file_type: String,
+    pub category: &'static str,
     /// The actual referenced node, which may be a member or an intermediate hop.
     pub links: Vec<(String, Option<u32>, String)>,
+}
+
+impl AffectedHit {
+    /// Pick a witness using only the sites present on this page.
+    pub fn select_path<'a>(
+        &mut self,
+        outgoing: bool,
+        parent: impl Fn(&String) -> Option<&'a AffectedHit>,
+    ) {
+        let (via, line, tier) = self
+            .links
+            .iter()
+            .min_by_key(|(id, _, tier)| {
+                let prev = parent(id).map_or(tier.as_str(), |p| &p.path_evidence);
+                (evidence_weight(weaker(prev, tier)), evidence_weight(tier))
+            })
+            .expect("each reached node has an edge");
+        self.provenance.clone_from(tier);
+        self.path.clear();
+        self.path_evidence = tier.clone();
+        if let Some(previous) = parent(via) {
+            self.path_evidence = weaker(&previous.path_evidence, tier).to_owned();
+            self.path.clone_from(&previous.path);
+        }
+        let (from, to) = if outgoing {
+            (via, &self.id)
+        } else {
+            (&self.id, via)
+        };
+        self.path.push(EvidenceStep {
+            from: from.clone(),
+            to: to.clone(),
+            relation: self.relation.clone(),
+            evidence: tier.clone(),
+            file: self.via_file.clone(),
+            line: *line,
+        });
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -54,11 +96,11 @@ pub struct AffectedResult {
     pub hits: Vec<AffectedHit>,
 }
 
-struct Seed {
-    id: String,
-    label: String,
-    file: String,
-    line: Option<u32>,
+pub struct Seed {
+    pub id: String,
+    pub label: String,
+    pub file: String,
+    pub line: Option<u32>,
     stub: bool,
     defined: bool,
     code: bool,
@@ -74,7 +116,7 @@ impl Seed {
             line: row.get(3)?,
             stub: kind == "stub",
             defined: !file.is_empty() && !matches!(kind.as_str(), "stub" | "reference"),
-            code: kind == "code",
+            code: matches!(kind.as_str(), "code" | "test"),
             file,
         })
     }
@@ -124,9 +166,9 @@ fn named(db: &Connection, bare: &str) -> rusqlite::Result<Vec<Seed>> {
 
 /// Prefer located code over string references, documentation and stubs.
 /// A qualified ID is an explicit choice, even for a reference.
-fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<Seed> {
+pub fn candidates(db: &Connection, query: &str) -> astria_core::Result<Vec<Seed>> {
     let exact = match by_id(db, query)? {
-        Some(node) if node.defined || query.contains("::") => return Ok(node),
+        Some(node) if node.defined || query.contains("::") => return Ok(vec![node]),
         other => other,
     };
     let bare = query.trim_start_matches('.').trim_end_matches("()");
@@ -142,10 +184,10 @@ fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<Seed> {
     };
     if let Some(best) = candidates.iter().map(rank).min() {
         candidates.retain(|n| rank(n) == best);
-        return unique(query, candidates);
+        return Ok(candidates);
     }
     if let Some(stub) = exact {
-        return Ok(stub);
+        return Ok(vec![stub]);
     }
 
     let path = query.replace('\\', "/");
@@ -161,7 +203,11 @@ fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<Seed> {
     if files.iter().any(|n| !n.id.contains("::")) {
         files.retain(|n| !n.id.contains("::"));
     }
-    unique(query, files)
+    Ok(files)
+}
+
+fn resolve_seed(db: &Connection, query: &str) -> astria_core::Result<Seed> {
+    unique(query, candidates(db, query)?)
 }
 
 pub fn resolve_id(db: &Connection, name: &str) -> astria_core::Result<String> {
@@ -181,6 +227,52 @@ fn unique_stub(db: &Connection, seed: &Seed) -> rusqlite::Result<Option<String>>
     Ok(only.then(|| bare.to_owned()))
 }
 
+pub(crate) fn weaker<'a>(left: &'a str, right: &'a str) -> &'a str {
+    if evidence_weight(left) >= evidence_weight(right) {
+        left
+    } else {
+        right
+    }
+}
+
+pub(crate) fn evidence_weight(value: &str) -> u8 {
+    match value {
+        "DECLARED" | "EXTRACTED" => 0,
+        "RESOLVED" => 1,
+        _ => 2,
+    }
+}
+
+/// A fixture can call production code without being a runnable test.
+pub fn category(kind: &str, path: &str) -> &'static str {
+    let lower = path.replace('\\', "/").to_lowercase();
+    let parts = || lower.split('/');
+    let file = parts().next_back().unwrap_or_default();
+    if parts().any(|p| matches!(p, "fixture" | "fixtures" | "__fixtures__" | "testdata")) {
+        "Fixtures"
+    } else if parts().any(|p| matches!(p, "bench" | "benches" | "benchmark" | "benchmarks"))
+        || lower.contains(".bench.")
+        || lower.contains(".benchmark.")
+    {
+        "Benchmarks"
+    } else if kind == "test"
+        || parts().any(|p| matches!(p, "tests" | "test" | "__tests__" | "spec" | "specs"))
+        || file.contains(".test.")
+        || file.contains(".spec.")
+        || file.ends_with("_test.go")
+        || file.starts_with("test_")
+        || file.ends_with("_test.py")
+    {
+        "Tests"
+    } else if parts().any(|p| matches!(p, "examples" | "example" | "samples" | "demos")) {
+        "Examples"
+    } else if kind == "code" && !path.is_empty() {
+        "Code"
+    } else {
+        "Other"
+    }
+}
+
 /// Traverse only the requested frontier. Both membership and reverse
 /// lookups use the existing source/target indexes in the reader's snapshot.
 pub fn affected(
@@ -189,7 +281,7 @@ pub fn affected(
     depth: u32,
     relation_filter: Option<&str>,
 ) -> astria_core::Result<AffectedResult> {
-    trace(db, query, depth, relation_filter, false, false)
+    trace(db, query, depth, relation_filter, false, false, None)
 }
 
 /// Use the same exact seed resolution and per-site evidence in both directions.
@@ -200,6 +292,7 @@ pub fn trace(
     relation_filter: Option<&str>,
     outgoing: bool,
     high: bool,
+    root: Option<&str>,
 ) -> astria_core::Result<AffectedResult> {
     if let Some(filter) = relation_filter {
         if !IMPACT_RELATIONS.contains(&filter) {
@@ -241,7 +334,7 @@ pub fn trace(
     };
     let mut incoming = db.prepare_cached(&format!(
         "SELECT n.id, n.label, e.relation, e.confidence,
-                COALESCE(NULLIF(e.source_file, ''), src.source_file), e.source_line, n.file_type
+                COALESCE(NULLIF(e.source_file, ''), src.source_file), e.source_line, n.file_type, n.source_file
          FROM edges e JOIN nodes n ON n.id=e.{to} JOIN nodes src ON src.id=e.source
          WHERE e.{from} = ?1 AND (?2 IS NULL OR e.relation = ?2)
            AND (?3 = 0 OR e.confidence IN ('EXTRACTED', 'DECLARED')) ORDER BY e.id"
@@ -275,14 +368,10 @@ pub fn trace(
                 if hit.depth == d + 1 && hit.via_file == via_file {
                     if relation == hit.relation {
                         hit.via_lines.extend(line);
-                        hit.links.push((current.clone(), line, provenance.clone()));
-                        if provenance == "INFERRED" {
-                            hit.provenance = provenance;
-                        }
+                        hit.links.push((current.clone(), line, provenance));
                     } else if relation == "calls" {
-                        hit.links = vec![(current.clone(), line, provenance.clone())];
+                        hit.links = vec![(current.clone(), line, provenance)];
                         hit.relation = relation;
-                        hit.provenance = provenance;
                         hit.via_lines = line.into_iter().collect();
                     }
                 }
@@ -295,24 +384,42 @@ pub fn trace(
                 frontier.push_back((id.clone(), d + 1));
             }
             positions.insert(id.clone(), hits.len());
+            let origin: String = row.get(7)?;
+            let source = if origin.is_empty() {
+                &via_file
+            } else {
+                &origin
+            };
+            let relative = root.map(|base| astria_paths::relative_display(source, base));
             hits.push(AffectedHit {
                 id,
-                file_type: row.get(6)?,
+                category: category(
+                    &row.get::<_, String>(6)?,
+                    relative.as_deref().unwrap_or(source),
+                ),
                 links: vec![(current.clone(), line, provenance.clone())],
                 label: row.get(1)?,
                 depth: d + 1,
                 relation,
                 provenance,
+                path_evidence: String::new(),
+                path: Vec::new(),
                 via_file,
                 via_lines: line.into_iter().collect(),
             });
         }
     }
-    for hit in &mut hits {
+    // BFS visits all parents before a child. Keep distinct call sites, and
+    // choose a single reproducible shortest explanation for each hit.
+    for i in 0..hits.len() {
+        let (prior, tail) = hits.split_at_mut(i);
+        let hit = &mut tail[0];
         hit.via_lines.sort_unstable();
         hit.via_lines.dedup();
         hit.links.sort_unstable();
         hit.links.dedup();
+        let parent = |id: &String| positions.get(id).and_then(|&p| prior.get(p));
+        hit.select_path(outgoing, parent);
     }
     hits.sort_by(|a, b| (a.depth, &a.label, &a.id).cmp(&(b.depth, &b.label, &b.id)));
     Ok(AffectedResult {

@@ -122,6 +122,19 @@ fn search_words(terms: &[String]) -> Vec<String> {
     keys
 }
 
+// Local edits invalidate relationships, but the manifest can still attest to
+// individual byte-identical files. Unknown or incompatible snapshots stay closed.
+fn can_verify(f: &astria_detect::freshness::GraphFreshness) -> bool {
+    f.graph_generation.is_some()
+        && f.source_changes_known
+        && f.error.is_none()
+        && !f.extraction_outdated
+        && f.version_warning.is_none()
+        && f.stale_external_indexes.is_empty()
+        && f.artifacts_consistent != Some(false)
+        && (f.status == "fresh" || (f.status == "stale" && f.added + f.modified + f.deleted > 0))
+}
+
 /// Search a short list of implementation files. A body match is a location
 /// hint, never evidence for a new call edge.
 pub(super) fn rerank(
@@ -159,7 +172,7 @@ pub(super) fn rerank(
     let Some(root) = graph
         .root
         .as_deref()
-        .filter(|_| fresh.is_some_and(|f| f.status == "fresh"))
+        .filter(|_| fresh.is_some_and(can_verify))
     else {
         return hits;
     };
@@ -321,8 +334,8 @@ fn fits(out: &mut String, fragment: &str, budget: i64) -> bool {
     true
 }
 
-/// References are useful only for the same local checkout, generation and
-/// exact file bytes. They grant no authority to read a client-provided path.
+/// References survive an unrelated publication within this checkout. Every
+/// read rechecks file bytes and redaction. Increment the policy tag when it changes.
 pub fn expand(
     db: &Connection,
     db_path: &str,
@@ -347,14 +360,17 @@ pub fn expand(
     if view != View::Source {
         return Ok(());
     }
-    let Some(fresh) = response
-        .freshness
-        .as_ref()
-        .filter(|f| f.status == "fresh" && f.graph_generation.is_some())
-    else {
+    let Some(fresh) = response.freshness.as_ref().filter(|f| can_verify(f)) else {
         fits(out, "Source unavailable: verify freshness.\n", budget);
         return Ok(());
     };
+    if fresh.status != "fresh" {
+        fits(
+            out,
+            "Index stale. Excerpts checked per file. Relationships may have changed.\n",
+            budget,
+        );
+    }
     let path = Path::new(db_path);
     let Some(root) = path
         .parent()
@@ -363,13 +379,20 @@ pub fn expand(
     else {
         return Ok(());
     };
-    let manifest = astria_detect::PublishedManifest::default();
+    let manifest = published_manifest(db);
     manifest.entries(db)?;
     let mut files = HashMap::new();
     let mut remaining = 4 * 1024 * 1024;
     let mut ranges = Vec::new();
-    // Anchor at the matching statement, then at the strongest call sites
-    // and definitions. Never try to read arbitrary supplied file names.
+    // For an edit, show the definition before spending tokens on call sites.
+    if response.route == "context" {
+        if let Some(n) = response.nodes.first() {
+            if let Some(line) = n.source_line {
+                ranges.push((n.source_file.as_str(), line));
+            }
+        }
+    }
+    // Use graph locations only. Never read arbitrary supplied file names.
     for n in &response.nodes {
         if let Some(l) = n.match_line {
             ranges.push((n.source_file.as_str(), l));
@@ -403,8 +426,8 @@ pub fn expand(
             let (source, hash) = manifest.verified_code(root, file, &mut remaining)?;
             let key = Sha256::digest(
                 format!(
-                    "{db_path}\0{}\0{file}\0{hash}",
-                    fresh.graph_generation.as_deref()?
+                    "source-v2\0{db_path}\0{}\0{file}\0{hash}",
+                    fresh.current_extraction_hash_version
                 )
                 .as_bytes(),
             );
@@ -466,7 +489,15 @@ pub fn expand(
         }
     }
     response.suppressed_lines = suppressed.len();
-    if response.snippet_refs.is_empty() {
+    let unavailable = files.values().filter(|data| data.is_none()).count();
+    if unavailable > 0 {
+        fits(
+            out,
+            &format!("{unavailable} source file(s) could not be verified or read within limits.\n"),
+            budget,
+        );
+    }
+    if response.snippet_refs.is_empty() && unavailable == 0 {
         fits(
             out,
             if response.suppressed_lines > 0 {

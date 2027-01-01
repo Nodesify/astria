@@ -1,6 +1,6 @@
 # Keep the Docker build context lean: no build artifacts, no local graph
 # state, no dev tooling. The builder needs only Cargo.lock + crates/ +
-# packages/ + scripts/.
+# packages/ + scripts/ and the shared Astria skill.
 .git
 .github
 .gitignore

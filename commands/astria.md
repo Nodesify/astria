@@ -1,11 +1,12 @@
 ---
-description: Query the astria codebase knowledge graph (builds or refreshes it if missing)
+description: Look up callers, dependencies, related tests or code with a short evidence budget
+argument-hint: "[question or symbol]"
 ---
 
-Query the astria knowledge graph for this repository: $ARGUMENTS
+Answer the following question about this project using Astria.
 
-1. If `.astria/` does not exist yet, run `astria run .` to build the graph (ask first if the repo is large); if it exists but may be stale, run `astria update .` first. Say which you did.
-2. If the `astria` CLI is not installed and `.astria/` does not exist, tell the user it isn't installed and offer `npm install -g @nodesify/astria` — ask before installing, and do not fake graph answers from raw file reads.
-3. Prefer the graph over grep/glob for this question: `astria query "<question>"` for where/how questions, `astria map` for orientation, `astria explain <node>` for a specific symbol, `astria path <A> <B>` for connections, `astria affected <node>` for blast radius, `--detail high` when only declared facts should ground the answer.
-4. Read the `file:line` anchors the graph returns before drawing conclusions, and cite them in the answer.
-5. Close with the shortest ordered list of files a human should open, each with a one-line reason.
+$ARGUMENTS
+
+For a proposed edit, request `query_graph` with `context: true` for the symbol, then use `affected` before editing shared code. For other questions start with compact `query_graph` or `astria query`. If the request is empty, give a brief `repo_map` overview. For Git changes use `astria risk` directly. Follow only the relevant symbols, expand source on demand and cite file and line. Mention any unresolved or stale evidence.
+
+Use `astria doctor` for setup issues and `astria status` for freshness. Check for active updates and paid enrichment before requesting a refresh.

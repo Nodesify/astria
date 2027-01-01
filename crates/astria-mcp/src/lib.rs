@@ -36,9 +36,18 @@ mod query_schema;
 mod usage;
 pub use http::{serve_http, HttpServerConfig};
 
+static TOOL_DEFINITIONS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(tools);
+static QUERY_FEATURES: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    let props = &TOOL_DEFINITIONS[0]["inputSchema"]["properties"];
+    ["context", "view", "seen", "structured"]
+        .into_iter()
+        .filter(|key| props.get(key).is_some())
+        .collect()
+});
+
 fn tools() -> Value {
     let mut definitions = json!([
-        {"name": "query_graph", "description": "Locate code, ask who calls X or what X calls, trace paths or review local Git changes. Use view=source to read fresh cited lines. Pass prior snippetRefs in seen. Use structured=true for full records.",
+        {"name": "query_graph", "description": "Use context=true with a symbol for its definition, callers and tests. Ask code questions, trace paths or review changes. Use view=source for verified lines.",
          "inputSchema": {"type": "object", "properties": {
             "question": {"type": "string"},
             "mode": {"type": "string", "enum": ["bfs", "dfs"], "default": "bfs"},
@@ -98,8 +107,9 @@ fn tools() -> Value {
         if kind == "query_graph" {
             props["depth"] = json!({"type":"integer","description":"Default 1 for calls, 0 for definitions, 2 for search and impact."});
             props["view"] = json!({"type":"string","enum":["compact","signature","source"]});
-            props["seen"] =
-                json!({"type":"array","items":{"type":"string","maxLength":80},"maxItems":128});
+            props["context"] = json!({"type":"boolean","description":"Group edit evidence for one symbol in a shared budget. Defaults to source view."});
+            props["seen"] = json!({"type":"array","items":{"type":"string","maxLength":80},"maxItems":128,
+                    "description":"Previous snippetRefs. Stdio remembers the last 128 on this connection. Pass [] to show source again. HTTP clients supply their own list."});
         }
         schema["additionalProperties"] = json!(false);
         if let Some(properties) = schema["properties"].as_object_mut() {
@@ -148,7 +158,7 @@ fn bool_arg(args: &Value, key: &str) -> Option<bool> {
 }
 
 fn validate_arguments(name: &str, args: &Value) -> std::result::Result<(), String> {
-    let definitions = tools();
+    let definitions = &*TOOL_DEFINITIONS;
     let definition = definitions
         .as_array()
         .unwrap()
@@ -288,6 +298,7 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
             let seen = list("seen");
             let request = context::Request {
                 question: &question,
+                operation: (args["context"] == true).then_some(context::SymbolOperation::Context),
                 mode: &mode,
                 depth: args["depth"].as_u64().map(|n| n as usize),
                 directed: bool_arg(args, "directed").unwrap_or(false),
@@ -295,7 +306,11 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 budget,
                 cursor,
                 seeds: &seeds,
-                view: astria_query::View::parse(args["view"].as_str())?,
+                view: astria_query::View::parse(
+                    args["view"]
+                        .as_str()
+                        .or_else(|| (args["context"] == true).then_some("source")),
+                )?,
                 seen: &seen,
             };
             let started = std::time::Instant::now();
@@ -430,6 +445,8 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 .and_then(|p| p.parent())
                 .map(astria_paths::normalize);
             let scope = impact::Scope {
+                tests_only: false,
+                context_view: None,
                 depth: args["depth"].as_u64().unwrap_or(2) as u32,
                 relation: args["relation"].as_str(),
                 outgoing: false,
@@ -457,6 +474,7 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                             json!({
                                 "id": h.id, "label": h.label, "depth": h.depth,
                                 "relation": h.relation, "provenance": h.provenance,
+                                "path": h.path, "pathEvidence": h.path_evidence,
                                 "viaFile": h.via_file, "viaLines": h.via_lines
                             })
                         })
@@ -592,7 +610,7 @@ fn call_tool(db: &Connection, db_path: &str, name: &str, args: &Value) -> Value 
                 }
             };
             Ok(text_result(format!(
-                "nodes: {nodes}, edges: {edges}, communities: {communities}, files tracked: {files}{modularity_txt}{embed_txt}{extraction_txt}"
+                "nodes: {nodes}, edges: {edges}, communities: {communities}, files tracked: {files}{modularity_txt}{embed_txt}{extraction_txt}\nMCP {} · rules {} · query features {}", SERVER_VERSION.as_str(), astria_core::EXTRACTION_HASH_VERSION, QUERY_FEATURES.join(", ")
             )))
         }
         "health" => astria_analyze::health::health(db).map(|report| {
@@ -642,11 +660,11 @@ pub(crate) fn handle_message(db: &Connection, db_path: &str, msg: &Value) -> Opt
         "initialize" => json!({
             "protocolVersion": params.get("protocolVersion").and_then(|v| v.as_str()).unwrap_or(PROTOCOL_VERSION),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION.as_str(),"extractionRules":astria_core::EXTRACTION_HASH_VERSION,"origin":"@nodesify/astria"},
-            "instructions": "Use query_graph for code questions, affected before changing shared symbols, and repo_map for broad orientation. Expand with view=source and reuse snippetRefs in seen. Verify freshness and evidence before relying on results. Align CLI, MCP and hook versions before rebuilding."
+            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION.as_str(),"extractionRules":astria_core::EXTRACTION_HASH_VERSION,"origin":"@nodesify/astria","queryFeatures":*QUERY_FEATURES},
+            "instructions": "Use query_graph with context=true for editing one symbol, affected before changing shared symbols, and repo_map for broad orientation. Start compact, expand with view=signature or source. Stdio remembers snippets, HTTP clients pass snippetRefs in seen. Verify freshness and evidence. Align CLI, MCP and hook versions before rebuilding."
         }),
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools()}),
+        "tools/list" => json!({"tools": *TOOL_DEFINITIONS}),
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -688,6 +706,9 @@ fn serve_loop<R: std::io::BufRead, W: std::io::Write>(
     writer: &mut W,
 ) -> Result<()> {
     let mut line = String::new();
+    // Stdio is a single client connection. HTTP can serve multiple clients and
+    // uses explicit seen lists only. Every reused handle requires verified file bytes.
+    let mut seen = std::collections::VecDeque::<String>::new();
     loop {
         line.clear();
         let bytes = reader.read_line(&mut line)?;
@@ -698,11 +719,36 @@ fn serve_loop<R: std::io::BufRead, W: std::io::Write>(
         if trimmed.is_empty() {
             continue;
         }
-        let msg: Value = match serde_json::from_str(trimmed) {
+        let mut msg: Value = match serde_json::from_str(trimmed) {
             Ok(v) => v,
             Err(_) => continue, // skip malformed lines
         };
+        if msg["method"] == "initialize" {
+            seen.clear();
+        }
+        let source = msg["method"] == "tools/call"
+            && msg["params"]["name"] == "query_graph"
+            && (msg["params"]["arguments"]["view"] == "source"
+                || (msg["params"]["arguments"]["view"].is_null()
+                    && msg["params"]["arguments"]["context"] == true));
+        if source && !seen.is_empty() && msg["params"]["arguments"].get("seen").is_none() {
+            msg["params"]["arguments"]["seen"] = json!(seen);
+        }
         if let Some(response) = handle_message(db, db_path, &msg) {
+            if source {
+                if let Some(refs) =
+                    response["result"]["structuredContent"]["snippetRefs"].as_array()
+                {
+                    for handle in refs.iter().filter_map(Value::as_str) {
+                        if !seen.iter().any(|s| s == handle) {
+                            seen.push_back(handle.to_owned());
+                            if seen.len() > 128 {
+                                seen.pop_front();
+                            }
+                        }
+                    }
+                }
+            }
             let mut out = serde_json::to_string(&response)?;
             out.push('\n');
             writer.write_all(out.as_bytes())?;

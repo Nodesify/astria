@@ -1,5 +1,26 @@
 # Retrieval quality
 
+## Edit context
+
+Use a current local index in this checkout. The development comparison reads four symbols in the CLI. It does not open the reserved corpus or call a model.
+
+```sh
+node scripts/bench/quality/edit-context.mjs --budget 500
+node scripts/bench/quality/edit-context.mjs --sessions path/to/paired-runs.jsonl
+```
+
+The first command compares one `astria context` page with the existing iterative ripgrep and file-read baseline. Both receive the symbol alone. Only visible, budgeted locations count. Each required definition, caller and test site is grounded against a unique source line before retrieval. Output includes missed sites, elapsed time, first useful page time and exact o200k_base text tokens. CLI timings include process startup. Baseline timings include its search and file reads. This development sample cannot establish task correctness or savings.
+
+The second command scores external agent runs. Record one JSON object per method and task, including failures. Match the same repository, revision, model, task, run identifier, budget and phase. Use the same grading rubric on both methods. Count all input turns using client accounting and count repeated source lines by file revision and line number. Use `null` for unavailable input counts or a missing first useful result.
+
+```json
+{"repo":"project","revision":"commit","model":"model-id","task":"edit-01","run":"1","phase":"first","budget":500,"method":"astria","correct":true,"failed":false,"inputTokens":4500,"firstEvidenceMs":210,"elapsedMs":2400,"repeatedLines":0,"missedCallers":0,"missedTests":0}
+```
+
+Use `astria` and `rg` for the two methods. Group runs by `first`, `repeat` and `afterEdit`. The scorer reports unpaired runs and missing measurements. The provisional target requires complete inputs, at least 25% lower median total input and no regression in correct tasks, failures or missed caller and test sites.
+
+## General retrieval
+
 Build the native module and CLI from the checkout, install `js-tiktoken` at the repository root, then build a fresh corpus graph. Pass the absolute `packages/astria-cli/dist/index.js` path with `--astria`; JavaScript entrypoints run with Node without shell interpolation. `--astria` also accepts a native executable path, not a shell command prefix.
 
 ```sh

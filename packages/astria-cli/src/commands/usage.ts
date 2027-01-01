@@ -13,25 +13,30 @@ export function usageCommand(opts: { graph: string; since: string; json?: boolea
     return;
   }
   if (summary.total === 0) {
-    console.log(`No local MCP calls recorded in the last ${opts.since}.`);
-    console.log('The MCP server writes .astria/usage.jsonl; start a session after installing it with `astria setup`.');
+    console.log(`No local calls recorded in the last ${opts.since}. Run an indexed query or connect an MCP client.`);
     return;
   }
-  console.log(`Local MCP calls (last ${opts.since}): ${summary.total} (${summary.failed} failed)`);
-  for (const row of summary.byTool) console.log(`  ${row.tool}: ${row.count}`);
+  console.log(`Local calls (last ${opts.since}): ${summary.total} (${summary.failed} failures in ${summary.outcomesKnown} known outcomes)`);
+  console.log(`  MCP ${summary.byClient.mcp} · CLI ${summary.byClient.cli} · Explorer ${summary.byClient.tui} · Unknown ${summary.byClient.unknown}`);
+  for (const row of summary.byTool) {
+    const durations = row.timed ? `P50 ${row.p50Ms} ms · P95 ${row.p95Ms} ms (${row.timed} timed)` : 'latency unknown';
+    console.log(`  ${row.tool}: ${row.count} · ${durations} · ${row.failed} failed / ${row.outcomesKnown} known`);
+  }
   console.log('Trigger counts use client labels. These calls do not measure unique users.');
   for (const [trigger, count] of Object.entries(summary.byTrigger)) console.log(`  ${trigger}: ${count}`);
   const rate = summary.staleRate === null ? 'unknown' : `${(summary.staleRate * 100).toFixed(1)}%`;
   console.log(`Stale-source answers: ${summary.stale}/${summary.freshnessKnown} known (${rate}), ${summary.total - summary.freshnessKnown} unknown or unchecked`);
-  console.log(`Average call duration: ${Math.round(summary.averageMs)} ms`);
+  if (summary.timed) console.log(`Average call duration: ${Math.round(summary.averageMs)} ms (${summary.timed} timed)`);
   const c = summary.context;
   if (c.measured) {
-    console.log(`Rendered ${c.renderedTokens} tokens across ${c.measured} measured replies. MCP results used ${c.responseBytes} bytes.`);
-    console.log(`Truncated ${c.truncated} replies, expanded ${c.expanded}, suppressed ${c.suppressedLines} repeated lines.`);
+    console.log(`Rendered ${c.renderedTokens} tokens across ${c.measured} measured replies, ${summary.total - c.measured} unknown. MCP response bytes ${c.responseBytes ?? "unknown"}.`);
+    console.log(`Truncated ${c.truncated} replies, expanded ${c.expanded}, suppressed ${c.suppressedLines} repeated lines across ${c.deduplicatedReplies} replies.`);
     if (c.medianRankingMs != null) console.log(`Median ranking ${c.medianRankingMs} ms, rendering ${c.medianRenderMs} ms.`);
   }
+  else console.log("Rendered token usage unknown.");
   if (c.inputTokens != null) console.log(`Client reported ${c.inputTokens} input tokens, ${c.cachedInputTokens ?? 'unknown'} cached.`);
+  else console.log('Client input tokens unknown.');
   for (const row of summary.queryTimings) {
-    console.log(`  query_graph ${row.phase} (n=${row.count}): median ${row.medianMs} ms, median source check ${row.medianCheckMs} ms`);
+    console.log(`  query ${row.phase} (n=${row.count}): median ${row.medianMs} ms, P95 ${row.p95Ms} ms, median source check ${row.medianCheckMs} ms`);
   }
 }

@@ -1,12 +1,16 @@
+import { measure } from '../usage';
 import { writePage, type PageOptions } from './page';
 import { nativeReview, ReviewOptions } from './change-review';
 
 export async function riskCommand(opts: PageOptions & ReviewOptions & { json?: boolean; strict?: boolean }) {
   try {
-    const report = nativeReview(opts, opts.json ? 'json' : 'text');
-    if (opts.json) console.log(report.output);
-    else writePage(report.output, opts);
-    if (report.unavailable || (opts.strict && !report.coverageComplete)) process.exitCode = 1;
+    measure(opts.graph, 'cli', 'risk', () => {
+      const report = nativeReview(opts, opts.json ? 'json' : 'text');
+      const page = opts.json ? undefined : writePage(report.output, opts);
+      if (opts.json) console.log(report.output);
+      if (report.unavailable || (opts.strict && !report.coverageComplete)) process.exitCode = 1;
+      return { ...page, failed: report.unavailable };
+    });
   } catch (e: any) {
     const error = e.message || String(e);
     if (opts.json) {
