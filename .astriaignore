@@ -12,3 +12,6 @@ crates/astria-napi/tests/fixtures/
 # into retrieval candidates. Keep benchmark implementation sources indexed.
 scripts/bench/quality/promptfoo/tests.generated.yaml
 scripts/bench/quality/out/
+# The HTML export embeds this minified bundle verbatim (include_str!). Its
+# one- and two-character symbols are not source anyone edits or searches for.
+crates/astria-export/assets/

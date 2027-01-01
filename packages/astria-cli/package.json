@@ -1,6 +1,6 @@
 {
   "name": "@nodesify/astria",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
   "mcpName": "io.github.Nodesify/astria",
   "main": "dist/index.js",
@@ -25,7 +25,7 @@
     "napi:dev": "node ../../scripts/build-native.mjs --debug",
     "napi:artifacts": "napi artifacts",
     "prepublishOnly": "napi prepublish -t npm",
-    "test": "npx tsx src/__tests__/cli.test.ts && npx tsx src/__tests__/install.test.ts && npx tsx src/__tests__/agent-text.test.ts && npx tsx src/__tests__/hooks.test.ts && npx tsx src/__tests__/hook-guard.test.ts && npx tsx src/__tests__/usage.test.ts && npx tsx src/__tests__/agent-hooks.test.ts && npx tsx src/__tests__/setup.test.ts && npx tsx src/__tests__/merge-driver.test.ts && npx tsx src/__tests__/e2e.test.ts && npx tsx src/__tests__/affected.test.ts && npx tsx src/__tests__/scip.test.ts"
+    "test": "npx tsx src/__tests__/cli.test.ts && npx tsx src/__tests__/install.test.ts && npx tsx src/__tests__/agent-text.test.ts && npx tsx src/__tests__/hooks.test.ts && npx tsx src/__tests__/hook-guard.test.ts && npx tsx src/__tests__/usage.test.ts && npx tsx src/__tests__/agent-hooks.test.ts && npx tsx src/__tests__/setup.test.ts && npx tsx src/__tests__/merge-driver.test.ts && npx tsx src/__tests__/e2e.test.ts && npx tsx src/__tests__/affected.test.ts && npx tsx src/__tests__/scip.test.ts && npx tsx src/__tests__/explore-view.test.ts && npx tsx src/__tests__/clipboard.test.ts"
   },
   "keywords": [
     "code-review",
@@ -74,12 +74,12 @@
     ]
   },
   "optionalDependencies": {
-    "@nodesify/astria-win32-x64-msvc": "2.3.0",
-    "@nodesify/astria-darwin-x64": "2.3.0",
-    "@nodesify/astria-linux-x64-gnu": "2.3.0",
-    "@nodesify/astria-darwin-arm64": "2.3.0",
-    "@nodesify/astria-linux-arm64-gnu": "2.3.0",
-    "@nodesify/astria-linux-x64-musl": "2.3.0",
-    "@nodesify/astria-win32-arm64-msvc": "2.3.0"
+    "@nodesify/astria-win32-x64-msvc": "2.4.0",
+    "@nodesify/astria-darwin-x64": "2.4.0",
+    "@nodesify/astria-linux-x64-gnu": "2.4.0",
+    "@nodesify/astria-darwin-arm64": "2.4.0",
+    "@nodesify/astria-linux-arm64-gnu": "2.4.0",
+    "@nodesify/astria-linux-x64-musl": "2.4.0",
+    "@nodesify/astria-win32-arm64-msvc": "2.4.0"
   }
 }
