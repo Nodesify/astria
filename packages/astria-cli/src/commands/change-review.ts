@@ -57,3 +57,8 @@ export function nativeReview(opts: ReviewOptions, format: 'text' | 'summary' | '
 export function changeReview(opts: ReviewOptions, full: boolean): ReviewSummary | ChangeReview {
   return JSON.parse(nativeReview(opts, full ? 'json' : 'summary').output);
 }
+
+/** The complete review: declarations, consumers and gaps, not just the summary. */
+export function fullReview(opts: ReviewOptions): ChangeReview {
+  return changeReview(opts, true) as ChangeReview;
+}

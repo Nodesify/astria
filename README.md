@@ -51,7 +51,10 @@ to fail on partial or unavailable coverage. See the
 Run `astria` in your repository. Choose **Build a local index** to browse code,
 or **Connect a coding assistant** to select agents and preview their configuration.
 Search by symbol or file, inspect impact and related tests, then choose
-**Copy AI context** for the displayed page or **Copy CLI command** to repeat it.
+**Copy this page** for the displayed page or **Copy CLI command** to repeat it.
+**Review Git changes** lists the symbols in your working tree or staged changes;
+open one to see its callers, related tests and coverage notes, and step from any
+consumer into the index. `Esc` goes back one step and keeps what you typed and selected.
 
 ```sh
 astria explore .                       # open a specific project

@@ -100,12 +100,14 @@ For continuous updates use `astria watch .`. Updates reuse the saved [indexing s
 
 ## Open Explorer
 
-Run `astria` in a terminal, or use `astria explore ./project`. Choose **Build a local index** for a new project. **Review Git changes** also works before indexing.
+Run `astria` in a terminal, or use `astria explore ./project`. **Build a local index** is the first choice for a new project. **Review Git changes** also works before indexing: choose the working tree or staged changes, open any changed symbol to see its callers, related tests and coverage notes, then inspect a consumer in the index. A symbol the index does not know yet is reported; choose **Refresh index** to include working-tree changes.
 
-1. Choose **Find a symbol** and type part of its name or file path. Select the definition using the file and line hint.
-2. Open **Edit context** for the definition, callers, related tests and source. Use **Analyze impact** or **Related tests** to focus on one group.
+1. Choose **Find a symbol** and type part of its name or file path. Every match shows its file and line; the focused one shows the full path.
+2. Open **Edit context** for the definition, callers and related tests. Source excerpts start collapsed: choose **Show source excerpts** to read them on the same page. Use **Analyze impact** or **Related tests** to focus on one group.
 3. For an open-ended question, choose **Ask a code question**. Start with the compact page and expand signatures or verified source as needed.
-4. **Copy AI context** copies the page shown, including its evidence. **Copy CLI command** gives you a repeatable shell command. If the clipboard is unavailable, select the printed text.
+4. **Copy this page** copies what the page shows, so it includes source excerpts only after you opened them. **Copy CLI command** gives you a repeatable shell command. If the clipboard is unavailable, select the printed text.
+
+`Esc` goes back one step: from a followed symbol to the result you came from, with the same row selected, then to the symbol's **Inspect symbol** menu and the search you typed. **Back to Explorer** returns to the main menu. Copying keeps the menu open.
 
 The session budget starts at your project setting or 700 tokens per page. Explorer remembers the last 128 source references in memory. Choose **Show previously read source** to see skipped lines again. **Context usage** summarizes recent local calls.
 
