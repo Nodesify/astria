@@ -1,6 +1,6 @@
 {
   "name": "@nodesify/astria",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Find callers and related tests for Git changes. Trace code dependencies locally with the CLI and MCP.",
   "mcpName": "io.github.Nodesify/astria",
   "main": "dist/index.js",
@@ -74,12 +74,12 @@
     ]
   },
   "optionalDependencies": {
-    "@nodesify/astria-win32-x64-msvc": "2.3.0",
-    "@nodesify/astria-darwin-x64": "2.3.0",
-    "@nodesify/astria-linux-x64-gnu": "2.3.0",
-    "@nodesify/astria-darwin-arm64": "2.3.0",
-    "@nodesify/astria-linux-arm64-gnu": "2.3.0",
-    "@nodesify/astria-linux-x64-musl": "2.3.0",
-    "@nodesify/astria-win32-arm64-msvc": "2.3.0"
+    "@nodesify/astria-win32-x64-msvc": "2.4.0",
+    "@nodesify/astria-darwin-x64": "2.4.0",
+    "@nodesify/astria-linux-x64-gnu": "2.4.0",
+    "@nodesify/astria-darwin-arm64": "2.4.0",
+    "@nodesify/astria-linux-arm64-gnu": "2.4.0",
+    "@nodesify/astria-linux-x64-musl": "2.4.0",
+    "@nodesify/astria-win32-arm64-msvc": "2.4.0"
   }
 }

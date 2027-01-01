@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "astria",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Find callers, related tests and verified code excerpts using a local Astria index. Requires the astria CLI on PATH.",
   "author": { "name": "Nodesify" },
   "homepage": "https://nodesify.github.io/astria/",

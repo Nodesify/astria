@@ -6,6 +6,29 @@ this file is the per-version summary.
 
 ## [Unreleased]
 
+## [2.4.0] — 2027-01-01
+
+- Explorer pages step back with `Esc`: from a followed symbol to the result you
+  came from with the same row selected, then to the symbol menu and the search
+  you typed. `Ctrl+C` leaves Explorer at any prompt.
+- Source excerpts start collapsed so pages scan. Every row carries its
+  `file:line`, the page summary shows symbol, freshness and token use, and
+  **Copy this page** copies exactly what is shown.
+- **Review Git changes** drills from a changed symbol into its callers, related
+  tests and previous-snapshot consumers, and can review the commits since a
+  base branch picked from your refs.
+- Copy falls back to the system clipboard tool when clipboardy fails and saves
+  the page to a file in the temporary directory when no clipboard exists,
+  instead of flooding the scrollback.
+- **Open in editor** opens a symbol's file at its line via `ASTRIA_EDITOR`
+  (for example `code -g {file}:{line}`) or `EDITOR`/`VISUAL` with `+line`.
+- A stale page offers **Refresh index and reload** in place. The page budget is
+  fitted to short terminals until you set one. **Copy CLI command** names the
+  symbol instead of an opaque ID.
+- Generated trees (`assets`, `fixtures`, `node_modules`, vendored bundles) stay
+  searchable but never lead the symbol list; the embedded export bundle is
+  ignored by `.astriaignore`.
+
 ## [2.3.0] — 2027-01-01
 
 - Use `astria context <symbol> --budget 500` or MCP `query_graph` with
