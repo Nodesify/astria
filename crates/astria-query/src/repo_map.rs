@@ -162,7 +162,7 @@ pub fn repo_map_with_header(
             }
             block
         },
-        |shown| format!("\n... (map truncated: {shown} of {n} files. Raise --budget for more.)\n"),
+        |shown| format!("\n(map truncated: {shown}/{n} files)\n"),
     )?;
     Ok((out, next.unwrap_or(n)))
 }

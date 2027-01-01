@@ -1124,7 +1124,9 @@ mod tests {
         assert!(response.node_count >= 1);
         assert!(response.text.contains("save()"));
         assert_eq!(response.unresolved_seeds, vec!["missing_symbol"]);
-        assert!(response.text.contains("unresolved seeds"));
+        assert!(response
+            .text
+            .contains("Unresolved seeds: \"missing_symbol\""));
     }
 
     #[test]
@@ -1319,7 +1321,7 @@ mod tests {
         inserts.push(';');
         db.execute_batch(&inserts).unwrap();
 
-        let (text, nodes, _, _) = query_graph(
+        let response = query_graph_with_metadata(
             &db,
             "seed-quota-test",
             "validation",
@@ -1330,19 +1332,19 @@ mod tests {
             0.0,
             0,
             false,
+            &[],
         )
         .unwrap();
-        assert!(nodes > 0);
-        // at least one of the top five seeds must be the code symbol
+        // This fixture has no edges, so every returned node is a seed.
         assert!(
-            text.contains("validation()"),
+            response.nodes.iter().any(|node| node.id == "sym"),
             "code symbol must be seeded despite doc competition"
         );
-        let doc_seeds = text
-            .lines()
-            .next()
-            .map(|l| l.matches("validation notes").count())
-            .unwrap_or(0);
+        let doc_seeds = response
+            .nodes
+            .iter()
+            .filter(|node| node.file_type == "document")
+            .count();
         assert!(doc_seeds <= 2, "doc seeds exceeded the quota: {doc_seeds}");
     }
 
@@ -1364,7 +1366,7 @@ mod tests {
         inserts.push(';');
         db.execute_batch(&inserts).unwrap();
 
-        let (text, _, _, _) = query_graph(
+        let response = query_graph_with_metadata(
             &db,
             "doc-only-quota",
             "sunrise",
@@ -1375,13 +1377,14 @@ mod tests {
             0.0,
             0,
             false,
+            &[],
         )
         .unwrap();
-        let doc_seeds = text
-            .lines()
-            .next()
-            .map(|l| l.matches("session").count() + l.matches("sunrise").count())
-            .unwrap_or(0);
+        let doc_seeds = response
+            .nodes
+            .iter()
+            .filter(|node| node.file_type == "document")
+            .count();
         assert!(
             doc_seeds >= 4,
             "doc-only graph seeded only {doc_seeds} nodes, quota did not open up"
@@ -2745,7 +2748,7 @@ at the lake house');",
     }
 
     #[test]
-    fn node_lines_carry_ids_and_relative_paths() {
+    fn structured_nodes_keep_ids_and_relative_paths() {
         let db = open_db_in_memory().unwrap();
         // Seed with an absolute source path under a fake root; the DB path
         // determines the root.
@@ -2756,7 +2759,7 @@ at the lake house');",
                 ('a', 'a', 'calls', 'EXTRACTED', 1.0, 'C:/repo/src/alpha.rs');",
         )
         .unwrap();
-        let (text, _, _, _) = query_graph(
+        let response = query_graph_with_metadata(
             &db,
             "C:/repo/.astria/db.sqlite",
             "Alpha",
@@ -2767,13 +2770,16 @@ at the lake house');",
             0.0,
             0,
             false,
+            &[],
         )
         .unwrap();
+        assert_eq!(response.nodes[0].id, "a");
+        assert_eq!(response.nodes[0].source_file, "src/alpha.rs");
+        assert!(response.text.contains("[src=src/alpha.rs]"));
         assert!(
-            text.contains("[id=a src=src/alpha.rs"),
-            "expected id and root-relative path in output, got: {text}"
+            !response.text.contains("C:/repo/src"),
+            "absolute path must not leak"
         );
-        assert!(!text.contains("C:/repo/src"), "absolute path must not leak");
     }
 
     #[test]

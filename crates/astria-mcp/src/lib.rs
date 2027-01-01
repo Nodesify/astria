@@ -661,7 +661,7 @@ pub(crate) fn handle_message(db: &Connection, db_path: &str, msg: &Value) -> Opt
             "protocolVersion": params.get("protocolVersion").and_then(|v| v.as_str()).unwrap_or(PROTOCOL_VERSION),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION.as_str(),"extractionRules":astria_core::EXTRACTION_HASH_VERSION,"origin":"@nodesify/astria","queryFeatures":*QUERY_FEATURES},
-            "instructions": "Use query_graph with context=true for editing one symbol, affected before changing shared symbols, and repo_map for broad orientation. Start compact, expand with view=signature or source. Stdio remembers snippets, HTTP clients pass snippetRefs in seen. Verify freshness and evidence. Align CLI, MCP and hook versions before rebuilding."
+            "instructions": "Use query_graph with context=true for editing one symbol, affected before changing shared symbols, and repo_map for broad orientation. Start compact, expand with view=signature or source. Stdio remembers snippets, HTTP clients pass snippetRefs in seen. Verify freshness and evidence. If a local project has no index, run astria setup --cli-only. Align CLI, MCP and hook versions before rebuilding."
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": *TOOL_DEFINITIONS}),
@@ -882,7 +882,7 @@ mod tests {
             &db,
             ":memory:",
             "query_graph",
-            &json!({"question": "anything", "seeds": ["missing_node"]}),
+            &json!({"question": "anything", "seeds": ["missing_node"], "structured": true}),
         );
         assert_eq!(result["isError"], false);
         let unresolved = result["structuredContent"]["unresolvedSeeds"]
