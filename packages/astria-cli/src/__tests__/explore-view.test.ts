@@ -5,7 +5,7 @@
  * Run with: npx tsx src/__tests__/explore-view.test.ts
  */
 
-import { pageSummary, reviewSummary, reviewSymbols, splitPage, symbolDetail, withLocation, type Review } from '../explore-view';
+import { editorCommand, fitBudget, followable, isGenerated, pageSummary, readableTerm, reviewSummary, reviewSymbols, splitPage, symbolDetail, withLocation, type Review } from '../explore-view';
 import type { ChangeConsumer, ChangedDeclaration } from '../commands/change-review';
 
 let passed = 0;
@@ -85,7 +85,9 @@ function testLocation() {
   assert(withLocation('open_db()', 'crates/astria-core/src/db.rs', 325) === 'open_db()  db.rs:325', 'location: short file and line on every row');
   assert(withLocation('seed_repo()', 'crates/astria-napi/src/global.rs', null) === 'seed_repo()  global.rs', 'location: missing line still shows the file');
   const long = 'absolute_and_unc_spellings_are_refused_before_any_lookup_here()';
-  assert(withLocation(long, 'crates/astria-napi/tests/merge.rs', 12) === long, 'location: long names keep the row to themselves');
+  const cut = withLocation(long, 'crates/astria-napi/tests/merge.rs', 12);
+  assert(cut.endsWith('  merge.rs:12') && cut.startsWith('absolute_and_unc') && cut.includes('…') && cut.length <= 72, 'location: a long name is cut so the location stays on the row');
+  assert(withLocation('f()', 'a.rs', 1, 40) === 'f()  a.rs:1', 'location: wide rows are left alone');
 }
 
 // Shape mirrors `astria risk --json` for a working-tree review.
@@ -136,11 +138,45 @@ function testReview() {
   assert(quiet.includes('Callers and importers (0)\n  none found') && quiet.includes('Coverage: partial. No notes for this symbol.'), 'detail: empty groups and no notes are stated');
 }
 
+function testFittingAndTerms() {
+  assert(fitBudget(700, undefined) === 700 && fitBudget(700, 60) === 700, 'fit: tall or unknown terminals keep the budget');
+  assert(fitBudget(700, 24) === 234, 'fit: a 24-row terminal gets a one-screen page');
+  assert(fitBudget(700, 40) === 522, 'fit: a 40-row terminal gets a larger page');
+  assert(fitBudget(120, 24) === 120 && fitBudget(700, 8) === 160, 'fit: never above the setting, never below the engine minimum');
+  const symbols = [{ label: 'open_db()' }, { label: 'seed_repo()' }, { label: 'seed_repo()' }];
+  const id = 'crates_astria_core_src_db_rs_40aaa88a2a9a::open_db';
+  assert(readableTerm(id, 'open_db()', symbols) === 'open_db()', 'term: a unique label replaces an opaque id');
+  assert(readableTerm('packages_x_test_ts_e17116cec', 'seed_repo()', symbols) === 'packages_x_test_ts_e17116cec', 'term: an ambiguous label keeps the id');
+  assert(readableTerm('open_db', 'open_db()', symbols) === 'open_db', 'term: a typed name is left alone');
+  assert(readableTerm(id, undefined, symbols) === id, 'term: without a label the id stays');
+}
+
+function testLists() {
+  assert(isGenerated('crates/astria-export/assets/viewer.js') && isGenerated('x/node_modules/y/index.js') && isGenerated('a/dist/b.js'), 'generated: assets, vendored and build trees');
+  assert(!isGenerated('crates/astria-build/src/lib.rs') && !isGenerated('packages/astria-cli/src/explore.ts'), 'generated: source trees with similar names are kept');
+  const nodes = [{ id: 'a', label: 'browse()' }, { id: 'c', label: '{closure#1}()' }];
+  assert(followable(nodes).map(n => n.id).join() === 'a', 'follow: closures are hidden when named symbols exist');
+  assert(followable(nodes.slice(1)).length === 1, 'follow: closures remain when they are all there is');
+}
+
+function testEditor() {
+  assert(editorCommand({ ASTRIA_EDITOR: 'code -g {file}:{line}' }, 'C:/x/a b.ts', 12)?.args.join(' ') === '-g C:/x/a b.ts:12', 'editor: template substitutes file and line');
+  assert(editorCommand({ ASTRIA_EDITOR: 'vim' }, '/a.ts', 3)?.args.join(' ') === '+3 /a.ts', 'editor: a bare template command gets the file and line');
+  assert(editorCommand({ EDITOR: 'vim' }, '/a.ts', 3)?.args.join(' ') === '+3 /a.ts', 'editor: EDITOR uses the +line convention');
+  assert(editorCommand({ VISUAL: 'code --wait', EDITOR: 'vim' }, '/a.ts', null)?.args.join(' ') === '--wait /a.ts', 'editor: VISUAL wins over EDITOR, a missing line adds no argument');
+  assert(editorCommand({ ASTRIA_EDITOR: '"C:/Tools/editor.exe" --goto {file} {line}' }, '/a.ts', 7)?.command === 'C:/Tools/editor.exe', 'editor: quoted commands keep their path');
+  assert(editorCommand({}, '/a.ts', 1) === undefined, 'editor: nothing configured');
+  assert(reviewSummary({ ...review, scope: 'commit-range' }, []).includes('Commit range'), 'review: a branch review is labelled');
+}
+
 testSplit();
 testNotesStayVisible();
 testSummary();
 testLocation();
 testReview();
+testFittingAndTerms();
+testLists();
+testEditor();
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

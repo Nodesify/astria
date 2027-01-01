@@ -1,9 +1,12 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { writeClipboard } from './clipboard';
 import { DEFAULT_QUERY_BUDGET } from './defaults';
 import { displayCommand } from './display-command';
-import { pageSummary, reviewSummary, reviewSymbols, splitPage, symbolConsumers, symbolDetail, withLocation, type Review } from './explore-view';
+import { editorCommand, fitBudget, followable, isGenerated, pageSummary, readableTerm, reviewSummary, reviewSymbols, splitPage, symbolConsumers, symbolDetail, withLocation, type Review } from './explore-view';
 import { graphBuildInfo, graphFreshness, graphGeneration, graphStats, queryDefaults, repoMap, symbolIndex } from './native';
 import { VERSION } from './version';
 import { executeQuery, type QueryCommand } from './commands/query';
@@ -19,6 +22,7 @@ type Action = { value: string; label: string; hint?: string };
 type View = 'compact' | 'signature' | 'source';
 type Request = { command: QueryCommand; term: string; view: View; cursor: number };
 type QueryResult = ReturnType<typeof executeQuery>;
+type Symbol = ReturnType<typeof symbolIndex>[number];
 /** A rendered page, kept on a stack so Esc can return to it unchanged. */
 type Page = {
   request: Request;
@@ -35,9 +39,12 @@ type Page = {
 type Session = {
   root: string;
   budget: number;
+  /** Set once the user chose a budget; a chosen budget is not fitted to the terminal. */
+  fixed?: boolean;
   seen: string[];
   generation?: string | null;
-  picker?: { generation: string; find: NonNullable<Awaited<ReturnType<typeof buildPicker>>> };
+  symbols?: { generation?: string | null; items: Symbol[] };
+  picker?: { generation: string; find: NonNullable<Awaited<ReturnType<typeof buildFinder>>> };
   status?: { generation: string; at: number; label: string };
 };
 /** How a result loop ended: Esc asks for the step before it, Back to Explorer goes home. */
@@ -61,22 +68,46 @@ const clean = (text: string) => stripVTControlCharacters(text).replace(/[\x00-\x
 const oneLine = (text: string) => clean(text).replace(/[\n\t]+/g, ' ');
 
 async function copy(ui: Prompts, text: string) {
+  if (await writeClipboard(text)) return ui.log.success('Copied to clipboard.');
+  // Never flood the scrollback with a page: keep it in a file the user can open.
   try {
-    const { default: clipboard } = await import('clipboardy');
-    await clipboard.write(text);
-    ui.log.success('Copied to clipboard.');
-  } catch {
-    ui.log.warn('Clipboard unavailable. Select the text below to copy.');
-    console.log(text);
-  }
+    const file = join(tmpdir(), 'astria-page.txt');
+    writeFileSync(file, text);
+    ui.log.warn('Clipboard unavailable. Saved the page to ' + file);
+  } catch { ui.log.warn('Clipboard unavailable.'); }
 }
 
+/** Open a file at a line in the configured editor; explains how to configure one. */
+function openInEditor(ui: Prompts, root: string, node: { sourceFile: string; sourceLine: number | null }) {
+  const launch = editorCommand(process.env, join(root, node.sourceFile), node.sourceLine);
+  if (!launch) return ui.log.warn('No editor configured. Set ASTRIA_EDITOR, for example: code -g {file}:{line}');
+  // Windows: a shell resolves .cmd shims such as code.cmd. One quoted command line through
+  // cmd.exe avoids passing an argument array to a shell, which Node deprecates.
+  const windows = process.platform === 'win32';
+  const quote = (arg: string) => windows && /[\s"^&|<>()]/.test(arg) ? `"${arg}"` : arg;
+  const line = [launch.command, ...launch.args].map(quote).join(' ');
+  const child = windows
+    ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { detached: true, stdio: 'ignore', cwd: root, windowsHide: true })
+    : spawn(launch.command, launch.args, { detached: true, stdio: 'ignore', cwd: root });
+  child.on('error', () => ui.log.warn('Could not start ' + launch.command));
+  child.unref();
+  ui.log.success('Opening ' + basename(node.sourceFile) + (node.sourceLine ? ':' + node.sourceLine : '') + ' in ' + launch.command);
+}
+
+/** Graph arguments for a project that is not the working directory. */
 function graphArgs(root: string) {
   return root === process.cwd() ? [] : ['--graph', root];
 }
 
-function commandLine(session: Session, request: Request, seen: string[], depth: number | null) {
-  const { command, term, cursor, view } = request;
+/** The home menu says when the budget was fitted to a short terminal rather than chosen. */
+function budgetNote(session: Session) {
+  const rows = process.stdout.rows;
+  return session.fixed || !rows || rows >= 50 ? '' : ' · fitted to this terminal';
+}
+
+/** The CLI command that reproduces a page. `shown` replaces an opaque node id with the symbol's name. */
+function commandLine(session: Session, request: Request, seen: string[], depth: number | null, shown = request.term) {
+  const { command, cursor, view } = request;
   const args = [command, ...graphArgs(session.root), '--budget', String(session.budget)];
   if (cursor) args.push('--cursor', String(cursor));
   if (command === 'affected') args.push('--depth', String(depth ?? 2));
@@ -84,17 +115,26 @@ function commandLine(session: Session, request: Request, seen: string[], depth: 
     args.push('--view', view);
     if (view === 'source') for (const ref of seen) args.push('--seen', ref);
   }
-  return displayCommand([...args, '--', term]);
+  return displayCommand([...args, '--', shown]);
 }
 
-async function buildPicker(root: string) {
-  const symbols = symbolIndex(root);
+/** The symbol index, cached for the current graph generation. */
+async function symbolsFor(session: Session): Promise<Symbol[]> {
+  const generation = graphGeneration(session.root);
+  if (session.symbols && (!generation || session.symbols.generation === generation)) return session.symbols.items;
+  const items = symbolIndex(session.root);
+  session.symbols = { generation, items };
+  return items;
+}
+
+async function buildFinder(symbols: Symbol[]) {
   if (!symbols.length) return;
   const { go, snapshot } = await import('fuzzysort');
   const index = snapshot(symbols, { keys: ['label', 'file'] });
   return (search: string) => search
     ? go(search, index, { limit: 50, threshold: 0.2 }).map(hit => hit.obj)
-    : symbols.slice(0, 50);
+    // With nothing typed, lead with real source: generated and vendored trees are found only by search.
+    : [...symbols.filter(item => !isGenerated(item.file)), ...symbols.filter(item => isGenerated(item.file))].slice(0, 50);
 }
 
 /** Remembers the search and the chosen symbol, so returning here restores both. */
@@ -102,8 +142,9 @@ type PickerState = { search: string; symbol?: string; action?: QueryCommand };
 
 async function pickSymbol(ui: Prompts, session: Session, state: PickerState) {
   const generation = graphGeneration(session.root);
+  const symbols = await symbolsFor(session);
   const find = generation && session.picker?.generation === generation
-    ? session.picker.find : await buildPicker(session.root);
+    ? session.picker.find : await buildFinder(symbols);
   if (!find) {
     ui.log.info('No located code symbols. Try a text query or inspect the index.');
     return;
@@ -157,7 +198,9 @@ async function load(ui: Prompts, session: Session, request: Request, replay: boo
       }
       session.seen = [...new Set([...session.seen, ...result.snippetRefs])].slice(-128);
       const text = clean(result.text);
-      const cli = commandLine(session, request, result.suppressedLines ? seen : [], result.depth);
+      const label = result.nodes.find(n => n.id === request.term)?.label;
+      const shown = readableTerm(request.term, label, await symbolsFor(session));
+      const cli = commandLine(session, request, result.suppressedLines ? seen : [], result.depth, shown);
       return { request, result, text, cli, ...(expand ? { body: text, excerpts: [] } : splitPage(text)) };
     }
   } catch (error: any) {
@@ -175,8 +218,10 @@ async function browse(ui: Prompts, session: Session, first: Request): Promise<Ex
   for (;;) {
     show(page);
     const { request, result } = page;
-    // The target itself is not a lead to follow.
-    const candidates = [...result.nodes.filter(n => n.retrievalReason !== 'target'), ...(result.ambiguousSeeds ?? []).flatMap(item => item.candidates)];
+    // The target itself is not a lead to follow, and closures only when nothing else is left.
+    const candidates = followable([...result.nodes.filter(n => n.retrievalReason !== 'target'), ...(result.ambiguousSeeds ?? []).flatMap(item => item.candidates)]);
+    const target = result.nodes[0]?.retrievalReason === 'target' ? result.nodes[0] : undefined;
+    const stale = !!result.freshness && result.freshness.status !== 'fresh';
     const summary = pageSummary(result, session.budget);
     // The menu repeats after copies and cancelled sub-prompts; the page is printed once above it.
     for (;;) {
@@ -189,6 +234,8 @@ async function browse(ui: Prompts, session: Session, first: Request): Promise<Ex
         if (result.suppressedLines) options.push({ value: 'replay', label: 'Show previously read source' });
       }
       if (candidates.length) options.push({ value: 'follow', label: 'Inspect a symbol in these results' });
+      if (target?.sourceFile) options.push({ value: 'open', label: 'Open in editor', hint: basename(target.sourceFile) + (target.sourceLine ? ':' + target.sourceLine : '') });
+      if (stale) options.push({ value: 'refresh', label: 'Refresh index and reload', hint: 'the index predates the working tree' });
       options.push({ value: 'context', label: 'Copy this page', hint: page.excerpts.length ? 'without source excerpts' : undefined },
         { value: 'command', label: 'Copy CLI command' }, { value: 'back', label: 'Back to Explorer' });
       const action = await ui.select({ message: summary, options, initialValue: page.action });
@@ -210,8 +257,19 @@ async function browse(ui: Prompts, session: Session, first: Request): Promise<Ex
         page.excerpts = [];
         continue;
       }
+      if (action === 'open') {
+        openInEditor(ui, session.root, target!);
+        continue;
+      }
       let loaded: Page | undefined;
-      if (action === 'follow') {
+      if (action === 'refresh') {
+        if (!await refreshIndex(ui, session.root)) continue;
+        // Everything cached against the old index is gone; start this page over.
+        session.symbols = session.picker = session.status = undefined;
+        session.generation = undefined;
+        stack.length = 0;
+        loaded = await load(ui, session, { ...request, cursor: 0 }, false, request.view !== 'source');
+      } else if (action === 'follow') {
         const id = await ui.select({
           message: 'Choose a symbol', maxItems: 8, initialValue: page.symbol,
           options: candidates.map(n => ({ value: n.id, label: withLocation(oneLine(n.label), oneLine(n.sourceFile), n.sourceLine), hint: oneLine(n.sourceFile) + ':' + (n.sourceLine ?? '?') })),
@@ -256,10 +314,20 @@ async function overview(ui: Prompts, session: Session) {
   }
 }
 
-/** Git review as a chain: scope, report, changed symbols, one symbol, its consumers, then the index. */
+/** Branch and remote names for the review's base prompt; empty when git cannot answer. */
+function gitRefs(root: string): string[] {
+  try {
+    return execFileSync('git', ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\n').map(ref => ref.trim()).filter(Boolean);
+  } catch { return []; }
+}
+
+/** Git review as a chain: scope, base ref, report, changed symbols, one symbol, its consumers, then the index. */
 async function review(ui: Prompts, session: Session) {
   let scope: string | undefined;
   let staged = false;
+  let base: string | undefined;
+  let ref = '';
   let report: Review | undefined;
   let symbols: ChangedDeclaration[] = [];
   let declaration: ChangedDeclaration | undefined;
@@ -270,7 +338,7 @@ async function review(ui: Prompts, session: Session) {
   await walk([
     async () => {
       const picked = await ui.select({ message: 'Review against HEAD', initialValue: scope, options: [
-        { value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged changes' },
+        { value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged changes' }, { value: 'base', label: 'Against a branch', hint: 'committed changes' },
       ] });
       if (ui.isCancel(picked)) return 'back';
       staged = picked === 'staged';
@@ -278,12 +346,28 @@ async function review(ui: Prompts, session: Session) {
       return 'next';
     },
     async () => {
-      const current = report = measure(session.root, 'tui', 'risk', () => fullReview({ graph: session.root, staged }));
+      if (scope !== 'base') return 'next';
+      const refs = gitRefs(session.root);
+      const picked = await ui.autocomplete<string>({
+        message: 'Base branch or commit', maxItems: 8, initialUserInput: ref, placeholder: refs[0] ? 'e.g. ' + refs[0] : 'e.g. main',
+        options() {
+          const typed = this.userInput.trim();
+          ref = typed;
+          const hits = refs.filter(name => !typed || name.toLowerCase().includes(typed.toLowerCase())).slice(0, 8).map(name => ({ value: name, label: name }));
+          return [...hits, ...(typed && !hits.some(hit => hit.value === typed) ? [{ value: typed, label: typed, hint: 'as typed' }] : [])];
+        },
+      });
+      if (ui.isCancel(picked)) return 'back';
+      base = picked;
+      return 'next';
+    },
+    async () => {
+      const current = report = measure(session.root, 'tui', 'risk', () => fullReview({ graph: session.root, staged, base }));
       const text = clean(current.text);
       console.log('\n' + text);
       if (current.status === 'unavailable') return 'home';
       symbols = reviewSymbols(current);
-      const cli = displayCommand(['risk', ...graphArgs(session.root), ...(staged ? ['--staged'] : [])]);
+      const cli = displayCommand(['risk', ...graphArgs(session.root), ...(staged ? ['--staged'] : []), ...(base ? ['--base', base] : [])]);
       let last: string | undefined;
       for (;;) {
         const options: Action[] = [];
@@ -338,24 +422,32 @@ async function review(ui: Prompts, session: Session) {
   ]);
 }
 
-async function refreshIndex(ui: Prompts, root: string) {
+/** Refresh on request; false when it was not needed, declined or failed. */
+async function refreshIndex(ui: Prompts, root: string): Promise<boolean> {
   const state = refreshState(root);
-  if (state !== 'idle') return ui.log.info('Refresh ' + state + '.');
+  if (state !== 'idle') { ui.log.info('Refresh ' + state + '.'); return false; }
   const info = graphFreshness(root);
-  if (info.versionWarning) return ui.log.warn(info.versionWarning);
+  if (info.versionWarning) { ui.log.warn(info.versionWarning); return false; }
   const build = graphBuildInfo(root);
   if (info.status === 'fresh' && build.currentHead === build.recordedHead) {
-    return ui.log.info('Index is current.');
+    ui.log.info('Index is current.');
+    return false;
   }
   const yes = await ui.confirm({ message: 'Refresh with the saved indexing policy? It may include paid enrichment.', initialValue: false });
-  if (yes === true && await refresh(root, {})) ui.log.error('Refresh failed. Check diagnostics.');
+  if (yes !== true) return false;
+  if (await refresh(root, {})) { ui.log.error('Refresh failed. Check diagnostics.'); return false; }
+  return true;
 }
 
 export async function explore(path: string) {
   const root = resolve(path);
   if (!statSync(root).isDirectory()) throw new Error('Choose a project directory.');
   const ui = await import('@clack/prompts');
-  const session: Session = { root, budget: queryDefaults(root).budget ?? DEFAULT_QUERY_BUDGET, seen: [] };
+  // Esc steps back through prompts; Ctrl+C always leaves, with the cursor restored.
+  process.stdin.on('keypress', (_text: string, key: { ctrl?: boolean; name?: string }) => {
+    if (key?.ctrl && key.name === 'c') { process.stdout.write('\x1b[?25h'); process.exit(130); }
+  });
+  const session: Session = { root, budget: fitBudget(queryDefaults(root).budget ?? DEFAULT_QUERY_BUDGET, process.stdout.rows), seen: [] };
   ui.intro('ASTRIA ' + VERSION + '  /  ' + oneLine(basename(root)));
   for (;;) {
     const ready = existsSync(join(root, '.astria', 'db.sqlite'));
@@ -382,7 +474,7 @@ export async function explore(path: string) {
     }
     if (ready) options.push({ value: 'update', label: 'Refresh index' }, { value: 'setup', label: 'Setup and integrations' });
     options.push({ value: 'doctor', label: 'Diagnostics' }, { value: 'usage', label: 'Context usage', hint: 'last 7 days' },
-      { value: 'budget', label: 'Session token budget', hint: String(session.budget) }, { value: 'exit', label: 'Exit' });
+      { value: 'budget', label: 'Session token budget', hint: String(session.budget) + budgetNote(session) }, { value: 'exit', label: 'Exit' });
     const action = await ui.select({ message: status, options, maxItems: 10 });
     if (ui.isCancel(action) || action === 'exit') break;
     try {
@@ -404,7 +496,7 @@ export async function explore(path: string) {
             message: 'Maximum tokens per page', initialValue: String(session.budget),
             validate: v => /^\d+$/.test(v ?? '') && Number(v) >= 1 && Number(v) <= 100000 ? undefined : 'Enter 1–100000.',
           });
-          if (!ui.isCancel(value)) session.budget = Number(value);
+          if (!ui.isCancel(value)) { session.budget = Number(value); session.fixed = true; }
           break;
         }
         // Each chain below is a sequence of prompts: Esc from a result returns to

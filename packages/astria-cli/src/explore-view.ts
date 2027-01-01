@@ -43,12 +43,60 @@ export function splitPage(text: string): { body: string; excerpts: string[] } {
 /**
  * List row with a short location, so same-named symbols are told apart on
  * every visible row. Clack shows a hint only on the focused row, which keeps
- * the full path. Long names keep the whole row for themselves.
+ * the full path, and never wraps a row, so a long name is cut to fit.
  */
-export function withLocation(label: string, file: string, line: number | null | undefined): string {
+export function withLocation(label: string, file: string, line: number | null | undefined, width = process.stdout.columns ?? 80): string {
   const where = line ? `${basename(file)}:${line}` : basename(file);
-  const row = `${label}  ${where}`;
-  return row.length > 72 ? label : row;
+  const room = width - 8 - where.length - 2;
+  const name = label.length > room ? label.slice(0, Math.max(room - 1, 1)) + '…' : label;
+  return `${name}  ${where}`;
+}
+
+/** Symbols in generated or vendored trees are found by search but never lead the empty-search list. */
+export function isGenerated(file: string): boolean {
+  return /(^|\/)(assets|dist|vendor|node_modules|third_party|fixtures)\//i.test(file);
+}
+
+/** Page budget that keeps a list page and its menu on one screen of a short terminal. */
+export function fitBudget(budget: number, rows: number | undefined): number {
+  if (!rows || rows >= 50) return budget;
+  return Math.min(budget, Math.max(160, (rows - 11) * 18));
+}
+
+const OPAQUE_ID = /::|_[0-9a-f]{8,}$/;
+/** A command line a person can read: the symbol's label when it names exactly one symbol, else its id. */
+export function readableTerm(term: string, label: string | undefined, symbols: Array<{ label: string }>): string {
+  if (!label || !OPAQUE_ID.test(term)) return term;
+  return symbols.filter(s => s.label === label).length === 1 ? label : term;
+}
+
+/** Symbols worth following from a result; closures only when nothing else is left. */
+export function followable<T extends { label: string }>(nodes: T[]): T[] {
+  const named = nodes.filter(n => !n.label.startsWith('{closure#'));
+  return named.length ? named : nodes;
+}
+
+export type EditorLaunch = { command: string; args: string[] };
+
+/**
+ * How to open a file at a line: an ASTRIA_EDITOR template such as
+ * `code -g {file}:{line}` or `vim {file} +{line}`, else VISUAL/EDITOR with the
+ * usual `+line` argument. Undefined when no editor is configured.
+ */
+export function editorCommand(env: Record<string, string | undefined>, file: string, line: number | null): EditorLaunch | undefined {
+  const split = (text: string) => text.match(/"[^"]*"|\S+/g)?.map(part => part.replace(/^"|"$/g, '')) ?? [];
+  const template = env.ASTRIA_EDITOR?.trim();
+  if (template) {
+    const [command, ...args] = split(template);
+    const placeholders = args.some(arg => /\{(file|line)\}/.test(arg));
+    const expanded = args.map(arg => arg.replaceAll('{file}', file).replaceAll('{line}', String(line ?? 1)));
+    // A template without placeholders is an editor name: give it the usual +line and file.
+    return { command, args: placeholders ? expanded : [...expanded, ...(line ? [`+${line}`] : []), file] };
+  }
+  const editor = env.VISUAL?.trim() || env.EDITOR?.trim();
+  if (!editor) return undefined;
+  const [command, ...args] = split(editor);
+  return { command, args: [...args, ...(line ? [`+${line}`] : []), file] };
 }
 
 /** One line for the result menu: target, location, freshness, token use. */
@@ -83,7 +131,7 @@ export function reviewSymbols(review: Pick<Review, 'declarations'>): ChangedDecl
 /** One line for the report menu. */
 export function reviewSummary(review: Review, symbols: ChangedDeclaration[]): string {
   if (review.status === 'no-changes') return 'No changes';
-  const scope = review.scope === 'staged' ? 'Staged changes' : 'Working tree';
+  const scope = { 'working-tree': 'Working tree', staged: 'Staged changes', 'commit-range': 'Commit range' }[review.scope] ?? review.scope;
   return [scope, review.coverageComplete ? 'complete coverage' : 'partial coverage',
     `${review.impacted} consumers`, `${review.testConsumers} tests`, `${symbols.length} changed symbols`].join(' · ');
 }

@@ -100,16 +100,17 @@ For continuous updates use `astria watch .`. Updates reuse the saved [indexing s
 
 ## Open Explorer
 
-Run `astria` in a terminal, or use `astria explore ./project`. **Build a local index** is the first choice for a new project. **Review Git changes** also works before indexing: choose the working tree or staged changes, open any changed symbol to see its callers, related tests and coverage notes, then inspect a consumer in the index. A symbol the index does not know yet is reported; choose **Refresh index** to include working-tree changes.
+Run `astria` in a terminal, or use `astria explore ./project`. **Build a local index** is the first choice for a new project. **Review Git changes** also works before indexing: choose the working tree, the staged changes, or **Against a branch** for the commits since a base you pick from your branches, then open any changed symbol to see its callers, related tests and coverage notes and inspect a consumer in the index. A symbol the index does not know yet is reported; choose **Refresh index** to include working-tree changes.
 
 1. Choose **Find a symbol** and type part of its name or file path. Every match shows its file and line; the focused one shows the full path.
 2. Open **Edit context** for the definition, callers and related tests. Source excerpts start collapsed: choose **Show source excerpts** to read them on the same page. Use **Analyze impact** or **Related tests** to focus on one group.
 3. For an open-ended question, choose **Ask a code question**. Start with the compact page and expand signatures or verified source as needed.
-4. **Copy this page** copies what the page shows, so it includes source excerpts only after you opened them. **Copy CLI command** gives you a repeatable shell command. If the clipboard is unavailable, select the printed text.
+4. **Copy this page** copies what the page shows, so it includes source excerpts only after you opened them. **Copy CLI command** gives you a repeatable shell command that names the symbol. If no clipboard is available, the page is saved to a file in your temporary directory and the path is printed.
+5. **Open in editor** opens the symbol's file at its line. Set `ASTRIA_EDITOR` to a command template such as `code -g {file}:{line}` or `vim {file} +{line}`; without it, `EDITOR` or `VISUAL` is used with the usual `+line` argument.
 
-`Esc` goes back one step: from a followed symbol to the result you came from, with the same row selected, then to the symbol's **Inspect symbol** menu and the search you typed. **Back to Explorer** returns to the main menu. Copying keeps the menu open.
+`Esc` goes back one step: from a followed symbol to the result you came from, with the same row selected, then to the symbol's **Inspect symbol** menu and the search you typed. `Ctrl+C` leaves Explorer at any prompt. **Back to Explorer** returns to the main menu. Copying keeps the menu open. When the index is stale, a page offers **Refresh index and reload** so you do not lose your place.
 
-The session budget starts at your project setting or 700 tokens per page. Explorer remembers the last 128 source references in memory. Choose **Show previously read source** to see skipped lines again. **Context usage** summarizes recent local calls.
+The session budget starts at your project setting or 700 tokens per page. On a terminal shorter than 50 rows it is fitted to the screen so a list page and its menu fit together; the **Session token budget** entry marks this, and a budget you set yourself is used as is. Explorer remembers the last 128 source references in memory. Choose **Show previously read source** to see skipped lines again. **Context usage** summarizes recent local calls.
 
 ## Connect a coding agent
 
