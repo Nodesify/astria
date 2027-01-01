@@ -12,6 +12,7 @@ import * as os from 'os';
 import { execSync } from 'child_process';
 
 import { installGitHooks, uninstallGitHooks, statusGitHooks, resolveCliEntry } from '../install/hooks';
+import { cliRelease } from '../install/release';
 
 let passed = 0;
 let failed = 0;
@@ -236,13 +237,20 @@ function testHookTimeoutReleasesLock() {
 // installer re-links the hook.
 function testInstallRelinksAHookWhoseCliMoved() {
   const repo = tmpGitRepo();
-  const cli = path.join(repo, 'here', 'index.js');
-  fs.mkdirSync(path.dirname(cli));
+  const install = path.join(repo, 'here');
+  const cli = path.join(install, 'dist', 'index.js');
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(path.join(install, 'package.json'), JSON.stringify({
+    name: '@nodesify/astria',
+    version: cliRelease,
+  }));
   fs.writeFileSync(cli, '', 'utf-8');
   installGitHooks(repo, cli);
   const file = hookPath(repo, 'post-commit');
   const fresh = fs.readFileSync(file, 'utf-8');
-  assert(statusGitHooks(repo).every(r => r.endsWith(': installed')), 'moved: status is clean while the CLI is where it was recorded');
+  const statusIsClean = () => statusGitHooks(repo).every(line =>
+    line.includes(`: installed ${cliRelease} at `) && !line.includes('version mismatch'));
+  assert(statusIsClean(), 'moved: status confirms the recorded CLI and its version');
 
   assert(pointHookAt(file, path.join(repo, 'moved-away', 'index.js')), 'moved: hook pointed at a CLI that is gone');
   assert(statusGitHooks(repo).some(r => r.includes('post-commit: installed, but its CLI is gone')), 'moved: status reports the missing CLI');
@@ -250,7 +258,7 @@ function testInstallRelinksAHookWhoseCliMoved() {
   const results = installGitHooks(repo, cli);
   assert(results.includes('post-commit: re-linked to this CLI'), 'moved: install re-links the hook');
   assert(fs.readFileSync(file, 'utf-8') === fresh, 'moved: the hook is what a fresh install writes');
-  assert(statusGitHooks(repo).every(r => r.endsWith(': installed')), 'moved: status is clean again');
+  assert(statusIsClean(), 'moved: status confirms the re-linked CLI');
 }
 
 // The path the CLI was invoked by is recorded when it is the CLI under
